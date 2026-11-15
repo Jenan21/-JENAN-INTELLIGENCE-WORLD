@@ -68,12 +68,20 @@ dbTest('gene experiments are proposals only', db => {
 
 test('HTTP owner and per-world boundaries on localhost', async () => {
   const db=openStore();
-  const {server}=createServer({db,ownerSecret:'owner-'+('a'.repeat(60)),reviewerSecret:'review-'+('b'.repeat(60)),worldTokensJSON:JSON.stringify({business:'b'.repeat(64),market:'m'.repeat(64)})});
+  const {server}=createServer({db,ownerSecret:'owner-'+('a'.repeat(60)),reviewerSecret:'review-'+('b'.repeat(60)),worldTokensJSON:JSON.stringify({business:'b'.repeat(64),market:'m'.repeat(64)}),portalSecret:'p'.repeat(64)});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const port=server.address().port,base=`http://127.0.0.1:${port}`;
   const post=(path,data,headers={})=>fetch(base+path,{method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify(data)});
   try {
     assert.equal((await fetch(base+'/api/admin/overview')).status,401);
+    assert.equal((await fetch(base+'/api/bridge/owner/overview')).status,401);
+    assert.equal((await fetch(base+'/api/bridge/owner/overview',{headers:{authorization:'Bearer '+('b'.repeat(64))}})).status,401);
+    assert.equal((await fetch(base+'/api/bridge/owner/overview',{headers:{authorization:'Bearer '+('p'.repeat(64))}})).status,200);
+    const portalData=await (await fetch(base+'/api/bridge/owner/overview',{headers:{authorization:'Bearer '+('p'.repeat(64))}})).json();
+    assert.equal(portalData.overview.geneSpecifications,682);
+    assert.equal(portalData.overview.robotBlueprints,475);
+    assert.equal(portalData.recentOrders.length,0);
+    assert.equal((await post('/api/bridge/owner/overview',{}, {authorization:'Bearer '+('p'.repeat(64))})).status,405);
     assert.equal((await post('/api/login',{secret:'bad'}, {origin:base})).status,401);
     const login=await post('/api/login',{secret:'owner-'+('a'.repeat(60))},{origin:base});
     assert.equal(login.status,200);

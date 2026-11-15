@@ -8,3 +8,6 @@
 - All state mutations create an audit record; no silent production or publishing.
 - Do not expose this prototype directly to public networks; for production add SSO/WebAuthn, a private network/proxy with TLS, a mature production DB, backups, authorization audits, limits and monitoring.
 - Source-code privacy is provided by repository access controls, not by a hidden URL alone.
+
+## اتصال بوابة الأدمن
+قراءة حالة المختبر عبر رمز مخصص للخادم فقط، مختلف عن رموز العوالم. لا تخزن رموز الجسر في المتصفح أو في المستودع. يشترط الفصل على الخادم والتحقق من هوية مالك عالم الذكاء، وتوفير اتصال خاص بين الخادمين قبل اعتبار الجسر متصلًا.

@@ -104,6 +104,11 @@ export function createServer(options = {}) {
   const reviewerSecret = envSecret(options.reviewerSecret ?? process.env.JENAN_REVIEWER_SECRET, 'Independent reviewer secret');
   if (safeEqual(ownerSecret, reviewerSecret)) throw Error('Reviewer and owner credentials must differ');
   const worlds = tokensFromConfig(options.worldTokensJSON ?? process.env.JENAN_WORLD_TOKENS_JSON ?? '{}');
+  const portalKeyInput = options.portalSecret ?? process.env.JENAN_PORTAL_BRIDGE_SECRET;
+  const portalKey = portalKeyInput ? envSecret(portalKeyInput, 'Portal bridge secret') : null;
+  if (portalKey && [ownerSecret, reviewerSecret, ...worlds.map(([, key]) => key)].some((key) => safeEqual(key, portalKey))) {
+    throw new Error('Portal credential must be distinct from all other credentials');
+  }
   const db = options.db ?? openStore(options.dbPath ?? process.env.JENAN_DB_PATH ?? './data/jenan-intelligence.sqlite');
   const html = readFileSync(BASE);
   const server = http.createServer(async (req, res) => {
@@ -130,6 +135,32 @@ export function createServer(options = {}) {
         if (!ownerRoute(req,res)) return;
         SESSIONS.delete(cookieValue(req, 'jenan_owner'));
         return send(res, 200, { ok: true }, { 'set-cookie': 'jenan_owner=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
+      }
+      // Dedicated read-only owner portal. This endpoint is never authenticated by a browser
+      // cookie or by a world credential. The caller must be the server-side JENAN PRO BFF.
+      if (path === '/api/bridge/owner/overview') {
+        if (req.method !== 'GET') return send(res, 405, { error: 'Method not allowed' });
+        if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
+        const auth = req.headers.authorization || '';
+        const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+        if (!safeEqual(token, portalKey)) return send(res, 401, { error: 'Unauthorized portal' });
+        const recentOrders = listOrders(db).slice(0, 20).map(({ id, world, kind, title, state, createdAt }) =>
+          ({ id, world, kind, title, state, createdAt }));
+        const recentExperiments = listExperiments(db).slice(0, 12).map(({ id, state, goal, created_at: createdAt }) =>
+          ({ id, state, goal, createdAt }));
+        return send(res, 200, {
+          name: 'JENAN INTELLIGENCE WORLD', version: '0.2.0-bridge',
+          source: 'private-local-engine', observedAt: new Date().toISOString(),
+          overview: getOverview(db), recentOrders, recentExperiments,
+          components: [
+            { key: 'bridge', label: 'جسر الطلبات والعوالم', status: 'PROTOTYPE' },
+            { key: 'sales', label: 'المبيعات والتوريد', status: 'PROTOTYPE' },
+            { key: 'knowledge', label: 'مركز المعلومات الموحد', status: 'PROTOTYPE' },
+            { key: 'genetics', label: 'مقترحات التطور الجيني', status: 'PROTOTYPE' },
+            { key: 'academy', label: 'الأكاديمية الفعلية', status: 'NOT_BUILT' },
+            { key: 'fleet', label: 'تصنيع وتشغيل روبوتات حقيقية', status: 'NOT_BUILT' },
+          ],
+        });
       }
       if (path.startsWith('/api/bridge/')) {
         const auth = req.headers.authorization || '';

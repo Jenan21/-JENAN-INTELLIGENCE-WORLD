@@ -21,7 +21,7 @@ test('portal client is read-only and uses only the distinct portal credential', 
       return okJson({ components: [], overview: {} });
     },
   });
-  assert.deepEqual(Object.keys(client), ['getOverview']);
+  assert.deepEqual(Object.keys(client), ['getOverview', 'createSsoTicket']);
   assert.deepEqual(await client.getOverview(), { components: [], overview: {} });
   assert.equal(calls[0].url, 'http://127.0.0.1:4317/api/bridge/owner/overview');
   assert.equal(calls[0].options.headers.authorization, 'Bearer ' + token('p'));
@@ -29,6 +29,12 @@ test('portal client is read-only and uses only the distinct portal credential', 
   assert.equal(calls[0].options.cache, 'no-store');
   assert.equal(calls[0].options.credentials, 'omit');
   assert.equal(calls[0].options.body, undefined);
+
+  await client.createSsoTicket({ userId: 'usr-1', role: 'ADMIN', email: 'owner@jenanpro.sa' });
+  assert.equal(calls[1].url, 'http://127.0.0.1:4317/api/bridge/owner/sso-ticket');
+  assert.equal(calls[1].options.method, 'POST');
+  assert.equal(calls[1].options.headers.authorization, 'Bearer ' + token('p'));
+  assert.equal(JSON.parse(calls[1].options.body).userId, 'usr-1');
 });
 
 test('world client uses only fixed orders/results endpoints', async () => {
@@ -123,6 +129,86 @@ test('real localhost bridge enforces world isolation and portal separation', asy
     await assert.rejects(createWorldBridgeClient({
       baseUrl, worldToken: token('p'),
     }).getOrders(), e => e.code === 'BRIDGE_HTTP_ERROR' && e.status === 401);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    db.close();
+  }
+});
+
+test('owner portal single-use SSO and two-way navigation lifecycle', async () => {
+  const db = openStore();
+  const businessAdminUrl = 'https://jenanpro.sa/admin';
+  const { server } = createServer({
+    db, ownerSecret: token('o'), reviewerSecret: token('r'),
+    worldTokensJSON: JSON.stringify({ business: token('b') }),
+    portalSecret: token('p'),
+    businessAdminUrl,
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = 'http://127.0.0.1:' + server.address().port + '/';
+  try {
+    const portal = createOwnerPortalClient({ baseUrl, portalToken: token('p') });
+
+    // 1. Issuing SSO ticket with valid admin role succeeds
+    const ticketRes = await portal.createSsoTicket({
+      userId: 'usr-admin-123',
+      role: 'ADMIN',
+      email: 'owner@jenanpro.sa',
+    });
+    assert.equal(ticketRes.ok, true);
+    assert.ok(ticketRes.ticket && ticketRes.ticket.length >= 64);
+    assert.equal(ticketRes.expiresIn, 60);
+    assert.equal(ticketRes.launchPath, `/api/owner/sso?ticket=${ticketRes.ticket}`);
+
+    // 2. Issuing SSO ticket with unauthorized role is rejected (403)
+    await assert.rejects(portal.createSsoTicket({
+      userId: 'usr-member-456',
+      role: 'MEMBER',
+      email: 'user@example.com',
+    }), e => e.code === 'BRIDGE_HTTP_ERROR' && e.status === 403);
+
+    // 3. Issuing SSO ticket with wrong portal secret is rejected (401)
+    const badPortal = createOwnerPortalClient({ baseUrl, portalToken: token('b') });
+    await assert.rejects(badPortal.createSsoTicket({
+      userId: 'usr-admin-123',
+      role: 'ADMIN',
+    }), e => e.code === 'BRIDGE_HTTP_ERROR' && e.status === 401);
+
+    // 4. Redeeming ticket via GET /api/owner/sso returns 302 redirect and sets session cookie
+    const ssoUrl = new URL(ticketRes.launchPath, baseUrl);
+    const redeemRes = await fetch(ssoUrl, { redirect: 'manual' });
+    assert.equal(redeemRes.status, 302);
+    assert.equal(redeemRes.headers.get('location'), '/');
+    const setCookie = redeemRes.headers.get('set-cookie');
+    assert.ok(setCookie && setCookie.includes('jenan_owner='));
+    assert.ok(setCookie.includes('HttpOnly'));
+    assert.ok(setCookie.includes('SameSite=Lax'));
+
+    const cookiePair = setCookie.split(';')[0]; // "jenan_owner=<token>"
+
+    // 5. Replaying the same ticket fails (single use)
+    const replayRes = await fetch(ssoUrl, { redirect: 'manual' });
+    assert.equal(replayRes.status, 401);
+
+    // 6. Accessing owner admin endpoints with the redeemed session cookie succeeds
+    const overviewRes = await fetch(new URL('/api/admin/overview', baseUrl), {
+      headers: { cookie: cookiePair },
+    });
+    assert.equal(overviewRes.status, 200);
+    const overviewData = await overviewRes.json();
+    assert.ok(overviewData.orders);
+
+    // 7. Reverse navigation back to Business Admin is available and matches configured destination
+    const navRes = await fetch(new URL('/api/admin/navigation', baseUrl), {
+      headers: { cookie: cookiePair },
+    });
+    assert.equal(navRes.status, 200);
+    const navData = await navRes.json();
+    assert.equal(navData.businessAdminUrl, 'https://jenanpro.sa/admin');
+
+    // 8. Without session cookie, navigation and admin overview are rejected
+    const unauthNav = await fetch(new URL('/api/admin/navigation', baseUrl));
+    assert.equal(unauthNav.status, 401);
   } finally {
     await new Promise(resolve => server.close(resolve));
     db.close();

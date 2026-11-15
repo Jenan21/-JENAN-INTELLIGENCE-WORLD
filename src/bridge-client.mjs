@@ -81,11 +81,12 @@ function makeTransport({ baseUrl, token, fetchImpl = globalThis.fetch, timeoutMs
   };
 }
 
-/** Requires a server-only, separate portal credential. Read-only by design. */
+/** Requires a server-only, separate portal credential. Read-only by design, plus single-use owner SSO ticket issuance. */
 export function createOwnerPortalClient({ baseUrl, portalToken, fetchImpl, timeoutMs } = {}) {
   const request = makeTransport({ baseUrl, token: portalToken, fetchImpl, timeoutMs });
   return Object.freeze({
     getOverview: () => request('GET', '/api/bridge/owner/overview'),
+    createSsoTicket: (payload) => request('POST', '/api/bridge/owner/sso-ticket', payload),
   });
 }
 

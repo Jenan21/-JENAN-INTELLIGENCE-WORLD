@@ -6,12 +6,14 @@ import {
   DomainError, openStore, createOrder, routeSales, manufacturingReady,
   addInventory, submitTaskResult, approveDelivery, listOrders, listResults,
   getOverview, createKnowledge, reviewKnowledge, listKnowledge, knowledgeForRobot,
-  proposeExperiment, listExperiments, listAudit,
+  proposeExperiment, listExperiments, listAudit, recordAudit,
 } from './core.mjs';
 
 const MAX_BODY = 120_000;
 const SESSIONS = new Map();
 const SESSION_TTL = 60 * 60 * 1000;
+const SSO_TICKETS = new Map();
+const SSO_TICKET_TTL = 60 * 1000;
 const BASE = new URL('../public/index.html', import.meta.url);
 const randomToken = () => randomBytes(32).toString('hex');
 
@@ -152,6 +154,53 @@ export function createServer(options = {}) {
         if (!ownerRoute(req,res)) return;
         SESSIONS.delete(cookieValue(req, 'jenan_owner'));
         return send(res, 200, { ok: true }, { 'set-cookie': 'jenan_owner=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
+      }
+      if (req.method === 'GET' && path === '/api/owner/sso') {
+        const ticket = url.searchParams.get('ticket');
+        if (!ticket || typeof ticket !== 'string' || !SSO_TICKETS.has(ticket)) {
+          return send(res, 401, { error: 'Invalid or expired SSO ticket' });
+        }
+        const record = SSO_TICKETS.get(ticket);
+        SSO_TICKETS.delete(ticket);
+        if (!record || record.expiresAt < Date.now()) {
+          return send(res, 401, { error: 'Invalid or expired SSO ticket' });
+        }
+        const session = randomToken();
+        SESSIONS.set(session, Date.now() + SESSION_TTL);
+        recordAudit(db, 'owner.sso_redeemed', record.userId, 'sso_session', { role: record.role, email: record.email });
+        const secure = (options.secureCookie ?? process.env.JENAN_REQUIRE_HTTPS === '1') ? '; Secure' : '';
+        res.writeHead(302, {
+          location: '/',
+          'set-cookie': `jenan_owner=${session}; HttpOnly; SameSite=Lax; Path=/; Max-Age=3600${secure}`,
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+          'x-frame-options': 'DENY',
+        });
+        res.end();
+        return;
+      }
+      if (path === '/api/bridge/owner/sso-ticket') {
+        if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed' });
+        if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
+        const auth = req.headers.authorization || '';
+        const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+        if (!safeEqual(token, portalKey)) return send(res, 401, { error: 'Unauthorized portal' });
+        const body = await requestBody(req);
+        const role = typeof body.role === 'string' ? body.role.trim().toUpperCase() : '';
+        if (!['ADMIN', 'SUPER_ADMIN', 'OWNER'].includes(role)) {
+          return send(res, 403, { error: 'Authorized role required for owner portal SSO' });
+        }
+        const userId = typeof body.userId === 'string' && body.userId.trim() ? body.userId.trim() : 'owner';
+        const email = typeof body.email === 'string' && body.email.trim() ? body.email.trim() : 'owner@jenanpro.sa';
+        const ticket = randomToken();
+        SSO_TICKETS.set(ticket, { userId, role, email, expiresAt: Date.now() + SSO_TICKET_TTL });
+        recordAudit(db, 'owner.sso_ticket_issued', userId, 'sso_ticket', { role, email });
+        return send(res, 201, {
+          ok: true,
+          ticket,
+          expiresIn: 60,
+          launchPath: `/api/owner/sso?ticket=${ticket}`,
+        });
       }
       // Dedicated read-only owner portal. This endpoint is never authenticated by a browser
       // cookie or by a world credential. The caller must be the server-side JENAN PRO BFF.

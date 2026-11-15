@@ -222,3 +222,4 @@ export function proposeExperiment(db,input) {
 }
 export function listExperiments(db) {return rows(db,'SELECT * FROM experiments ORDER BY created_at DESC LIMIT 100').map(e=>({...e,parents:parse(e.parents),gene_ids:parse(e.gene_ids)}));}
 export function listAudit(db) {return rows(db,'SELECT * FROM audit ORDER BY occurred_at DESC LIMIT 100');}
+export function recordAudit(db, event, actor, entity, metadata = {}) { return audit(db, event, actor, entity, metadata); }

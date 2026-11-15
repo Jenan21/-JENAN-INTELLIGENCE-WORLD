@@ -1,0 +1,12 @@
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+const base = new URL('../assets/catalog/CATALOG_BUNDLE.b64', import.meta.url);
+const { genes, robots, manifest } = JSON.parse(gunzipSync(Buffer.from(readFileSync(base,'utf8').trim(),'base64')).toString('utf8'));
+const geneIds = new Set(genes.map(x=>x.id));
+const robotIds = new Set(robots.map(x=>x.id));
+if (genes.length!==682 || robots.length!==475 || geneIds.size!==genes.length || robotIds.size!==robots.length) throw Error('Catalog counts or IDs invalid');
+if (manifest.gene_specifications!==genes.length || manifest.robot_blueprints!==robots.length) throw Error('Manifest mismatch');
+const missing=robots.flatMap(x=>(x.genes||[]).filter(id=>!geneIds.has(id)).map(id=>({robot:x.id,id})));
+if (missing.length) throw Error(`Unresolved genes: ${JSON.stringify(missing.slice(0,4))}`);
+if (!genes.every(x=>x.status==='SPEC_ONLY' && !x.execution_permissions_granted)) throw Error('Gene execution metadata has unexpected values');
+console.log(`Catalog verified: ${genes.length} specifications, ${robots.length} blueprints, 0 executable robots`);

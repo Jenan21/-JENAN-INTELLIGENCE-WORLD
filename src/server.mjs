@@ -1,0 +1,183 @@
+import http from 'node:http';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import {
+  DomainError, openStore, createOrder, routeSales, manufacturingReady,
+  addInventory, submitTaskResult, approveDelivery, listOrders, listResults,
+  getOverview, createKnowledge, reviewKnowledge, listKnowledge, knowledgeForRobot,
+  proposeExperiment, listExperiments, listAudit,
+} from './core.mjs';
+
+const MAX_BODY = 120_000;
+const SESSIONS = new Map();
+const SESSION_TTL = 60 * 60 * 1000;
+const BASE = new URL('../public/index.html', import.meta.url);
+const randomToken = () => randomBytes(32).toString('hex');
+
+function safeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const left = Buffer.from(a), right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+function envSecret(x, label) {
+  if (!x || typeof x !== 'string' || x.length < 32 || /replace-with|example/i.test(x)) {
+    throw new Error(`${label} must be a real random secret of 32+ characters`);
+  }
+  return x;
+}
+function tokensFromConfig(value) {
+  let parsed;
+  try { parsed = JSON.parse(value); } catch { throw new Error('JENAN_WORLD_TOKENS_JSON must be valid JSON'); }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Object.keys(parsed).length) throw new Error('At least one world credential required');
+  const values = Object.entries(parsed);
+  for (const [world, token] of values) {
+    if (!/^[a-z][a-z0-9_-]{1,69}$/.test(world)) throw new Error(`Invalid world id: ${world}`);
+    envSecret(token, `World ${world} secret`);
+  }
+  if (new Set(values.map(([, token]) => token)).size !== values.length) throw new Error('World credentials must be unique');
+  return values;
+}
+function send(res, status, data, extra = {}) {
+  const payload = JSON.stringify(data);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(payload),
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer',
+    'x-frame-options': 'DENY',
+    ...extra,
+  });
+  res.end(payload);
+}
+function fail(res, error) {
+  const status = error instanceof DomainError ? error.status : 500;
+  if (status === 500) console.error('Private server error:', error);
+  send(res, status, { error: status === 500 ? 'Internal error' : error.message });
+}
+function requestBody(req) {
+  if ((req.headers['content-type'] || '').split(';')[0] !== 'application/json') throw new DomainError('JSON content-type required', 415);
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const buffers = [];
+    req.on('data', chunk => {
+      size += chunk.length;
+      if (size > MAX_BODY) { reject(new DomainError('Payload too large', 413)); req.destroy(); return; }
+      buffers.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const obj = JSON.parse(Buffer.concat(buffers).toString('utf8'));
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('Invalid JSON object');
+        resolve(obj);
+      } catch { reject(new DomainError('Invalid JSON payload')); }
+    });
+    req.on('error', reject);
+  });
+}
+function cookieValue(req, name) {
+  const pair = (req.headers.cookie || '').split(';').map(x => x.trim()).find(x => x.startsWith(`${name}=`));
+  return pair?.slice(name.length + 1) || null;
+}
+function authenticated(req) {
+  const token = cookieValue(req, 'jenan_owner');
+  if (!token) return false;
+  const session = SESSIONS.get(token);
+  if (!session || session < Date.now()) { SESSIONS.delete(token); return false; }
+  return true;
+}
+function originAllowed(req) {
+  const origin = req.headers.origin;
+  const host = req.headers.host;
+  if (!origin || !host || /[/\\\s]/.test(host)) return false;
+  try { return new URL(origin).host === host && new URL(origin).protocol === 'http:'; }
+  catch { return false; }
+}
+function ownerRoute(req, res) {
+  if (!authenticated(req)) { send(res, 401, { error: 'Owner login required' }); return false; }
+  if (req.method !== 'GET' && !originAllowed(req)) { send(res, 403, { error: 'Same-origin request required' }); return false; }
+  return true;
+}
+export function createServer(options = {}) {
+  const ownerSecret = envSecret(options.ownerSecret ?? process.env.JENAN_OWNER_SECRET, 'Owner secret');
+  const reviewerSecret = envSecret(options.reviewerSecret ?? process.env.JENAN_REVIEWER_SECRET, 'Independent reviewer secret');
+  if (safeEqual(ownerSecret, reviewerSecret)) throw Error('Reviewer and owner credentials must differ');
+  const worlds = tokensFromConfig(options.worldTokensJSON ?? process.env.JENAN_WORLD_TOKENS_JSON ?? '{}');
+  const db = options.db ?? openStore(options.dbPath ?? process.env.JENAN_DB_PATH ?? './data/jenan-intelligence.sqlite');
+  const html = readFileSync(BASE);
+  const server = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, 'http://localhost');
+      const path = url.pathname;
+      if (req.method === 'GET' && path === '/') {
+        res.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8', 'content-length': html.length,
+          'cache-control': 'no-store', 'x-frame-options': 'DENY',
+          'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+        }); res.end(html); return;
+      }
+      if (req.method === 'POST' && path === '/api/login') {
+        if (!originAllowed(req)) return send(res, 403, { error: 'Same-origin request required' });
+        const body = await requestBody(req);
+        if (!safeEqual(body.secret, ownerSecret)) return send(res, 401, { error: 'Invalid credentials' });
+        const session = randomToken();
+        SESSIONS.set(session, Date.now() + SESSION_TTL);
+        const secure = (options.secureCookie ?? process.env.JENAN_REQUIRE_HTTPS === '1') ? '; Secure' : '';
+        return send(res, 200, { ok: true }, { 'set-cookie': `jenan_owner=${session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600${secure}` });
+      }
+      if (req.method === 'POST' && path === '/api/logout') {
+        if (!ownerRoute(req,res)) return;
+        SESSIONS.delete(cookieValue(req, 'jenan_owner'));
+        return send(res, 200, { ok: true }, { 'set-cookie': 'jenan_owner=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
+      }
+      if (path.startsWith('/api/bridge/')) {
+        const auth = req.headers.authorization || '';
+        const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+        const matches = worlds.filter(([, key]) => safeEqual(key, token));
+        if (matches.length !== 1) return send(res, 401, { error: 'Unauthorized world' });
+        const [world] = matches[0];
+        if (req.method === 'POST' && path === '/api/bridge/orders') {
+          const result = createOrder(db, world, await requestBody(req));
+          return send(res, result.created ? 201 : 200, result);
+        }
+        if (req.method === 'GET' && path === '/api/bridge/results') return send(res, 200, { results: listResults(db, world) });
+        if (req.method === 'GET' && path === '/api/bridge/orders') return send(res, 200, { orders: listOrders(db, world) });
+        return send(res, 404, { error: 'Route unavailable' });
+      }
+      if (path === '/api/reviewer/knowledge/review' && req.method === 'POST') {
+        const auth = req.headers.authorization || '';
+        if (!safeEqual(auth.startsWith('Bearer ') ? auth.slice(7) : '', reviewerSecret)) return send(res, 401, { error: 'Independent reviewer required' });
+        const b = await requestBody(req);
+        return send(res, 200, reviewKnowledge(db, b.knowledgeId, 'independent-reviewer', b.decision));
+      }
+      if (!path.startsWith('/api/admin/') || !ownerRoute(req, res)) return send(res, 404, { error: 'Route unavailable' });
+      if (req.method === 'GET' && path === '/api/admin/overview') return send(res, 200, getOverview(db));
+      if (req.method === 'GET' && path === '/api/admin/orders') return send(res, 200, listOrders(db));
+      if (req.method === 'GET' && path === '/api/admin/knowledge') return send(res, 200, listKnowledge(db));
+      if (req.method === 'GET' && path === '/api/admin/experiments') return send(res, 200, listExperiments(db));
+      if (req.method === 'GET' && path === '/api/admin/audit') return send(res, 200, listAudit(db));
+      if (req.method === 'POST') {
+        const b = await requestBody(req);
+        if (path === '/api/admin/sales/route') return send(res, 200, routeSales(db, b.orderId));
+        if (path === '/api/admin/manufacturing/ready') return send(res, 200, manufacturingReady(db, b.orderId));
+        if (path === '/api/admin/inventory') return send(res, 201, addInventory(db, b));
+        if (path === '/api/admin/tasks/result') return send(res, 200, submitTaskResult(db, b.orderId, b));
+        if (path === '/api/admin/delivery/approve') return send(res, 200, approveDelivery(db, b.orderId));
+        if (path === '/api/admin/knowledge') return send(res, 201, createKnowledge(db, b, 'owner'));
+        if (path === '/api/admin/experiments') return send(res, 201, proposeExperiment(db, b));
+      }
+      return send(res, 404, { error: 'Route unavailable' });
+    } catch (err) { if (!res.headersSent) fail(res, err); }
+  });
+  return { server, db };
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const host = process.env.JENAN_BIND_HOST ?? '127.0.0.1';
+  if (!['127.0.0.1','::1'].includes(host)) throw Error('This prototype only permits loopback binding');
+  const port = Number(process.env.JENAN_PORT ?? 4317);
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('Invalid local port');
+  const { server } = createServer();
+  server.listen(port, host, () => console.log(`JENAN INTELLIGENCE WORLD — private local dashboard at http://${host}:${port}`));
+}

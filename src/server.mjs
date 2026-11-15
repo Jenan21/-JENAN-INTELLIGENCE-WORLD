@@ -26,6 +26,22 @@ function envSecret(x, label) {
   }
   return x;
 }
+function businessAdminLink(value) {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    const loopback = url.hostname === '127.0.0.1' || url.hostname === '[::1]' || url.hostname === 'localhost';
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) {
+      throw new Error('Business admin URL must use HTTPS');
+    }
+    if (url.username || url.password || url.search || url.hash || !['/admin', '/admin/'].includes(url.pathname)) {
+      throw new Error('Business admin URL must be the fixed /admin path');
+    }
+    return url.origin + '/admin';
+  } catch {
+    throw new Error('JENAN_BUSINESS_ADMIN_URL must be a valid private configured admin destination');
+  }
+}
 function tokensFromConfig(value) {
   let parsed;
   try { parsed = JSON.parse(value); } catch { throw new Error('JENAN_WORLD_TOKENS_JSON must be valid JSON'); }
@@ -109,6 +125,7 @@ export function createServer(options = {}) {
   if (portalKey && [ownerSecret, reviewerSecret, ...worlds.map(([, key]) => key)].some((key) => safeEqual(key, portalKey))) {
     throw new Error('Portal credential must be distinct from all other credentials');
   }
+  const businessAdminUrl = businessAdminLink(options.businessAdminUrl ?? process.env.JENAN_BUSINESS_ADMIN_URL);
   const db = options.db ?? openStore(options.dbPath ?? process.env.JENAN_DB_PATH ?? './data/jenan-intelligence.sqlite');
   const html = readFileSync(BASE);
   const server = http.createServer(async (req, res) => {
@@ -184,6 +201,7 @@ export function createServer(options = {}) {
       }
       if (!path.startsWith('/api/admin/')) return send(res, 404, { error: 'Route unavailable' });
       if (!ownerRoute(req, res)) return;
+      if (req.method === 'GET' && path === '/api/admin/navigation') return send(res, 200, { businessAdminUrl });
       if (req.method === 'GET' && path === '/api/admin/overview') return send(res, 200, getOverview(db));
       if (req.method === 'GET' && path === '/api/admin/orders') return send(res, 200, listOrders(db));
       if (req.method === 'GET' && path === '/api/admin/knowledge') return send(res, 200, listKnowledge(db));

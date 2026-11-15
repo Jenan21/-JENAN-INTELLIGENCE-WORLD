@@ -91,7 +91,7 @@ function originAllowed(req) {
   const origin = req.headers.origin;
   const host = req.headers.host;
   if (!origin || !host || /[/\\\s]/.test(host)) return false;
-  try { return new URL(origin).host === host && new URL(origin).protocol === 'http:'; }
+  try { return new URL(origin).host === host && ['http:', 'https:'].includes(new URL(origin).protocol); }
   catch { return false; }
 }
 function ownerRoute(req, res) {
@@ -151,7 +151,8 @@ export function createServer(options = {}) {
         const b = await requestBody(req);
         return send(res, 200, reviewKnowledge(db, b.knowledgeId, 'independent-reviewer', b.decision));
       }
-      if (!path.startsWith('/api/admin/') || !ownerRoute(req, res)) return send(res, 404, { error: 'Route unavailable' });
+      if (!path.startsWith('/api/admin/')) return send(res, 404, { error: 'Route unavailable' });
+      if (!ownerRoute(req, res)) return;
       if (req.method === 'GET' && path === '/api/admin/overview') return send(res, 200, getOverview(db));
       if (req.method === 'GET' && path === '/api/admin/orders') return send(res, 200, listOrders(db));
       if (req.method === 'GET' && path === '/api/admin/knowledge') return send(res, 200, listKnowledge(db));

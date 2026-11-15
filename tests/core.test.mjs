@@ -98,3 +98,37 @@ test('HTTP owner and per-world boundaries on localhost', async () => {
     assert.equal((await post('/api/reviewer/knowledge/review',{knowledgeId:'x',decision:'APPROVED'},{authorization:'Bearer '+('b'.repeat(64))})).status,401);
   } finally { await new Promise(resolve=>server.close(resolve));db.close(); }
 });
+
+test('authenticated owner navigation back to Business admin is safe and private', async () => {
+  const db = openStore();
+  const baseOptions = {
+    db, ownerSecret:'o'.repeat(64), reviewerSecret:'r'.repeat(64),
+    worldTokensJSON: JSON.stringify({business:'b'.repeat(64)}),
+    portalSecret: 'p'.repeat(64),
+  };
+  for (const destination of ['https://example.com/admin?secret=1', 'http://public.example/admin', 'https://a:b@example.com/admin', 'https://example.com/not-admin']) {
+    assert.throws(() => createServer({ ...baseOptions, businessAdminUrl: destination }), /JENAN_BUSINESS_ADMIN_URL/);
+  }
+  const { server } = createServer({ ...baseOptions, businessAdminUrl: 'https://jenanpro.sa/admin' });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  try {
+    assert.equal((await fetch(origin + '/api/admin/navigation')).status, 401);
+    assert.equal((await fetch(origin + '/api/admin/navigation', {
+      headers: { authorization: 'Bearer ' + 'p'.repeat(64) },
+    })).status, 401);
+    const login = await fetch(origin + '/api/login', {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ secret: 'o'.repeat(64) }),
+    });
+    assert.equal(login.status, 200);
+    const cookie = login.headers.get('set-cookie').split(';')[0];
+    const result = await fetch(origin + '/api/admin/navigation', { headers: { cookie } });
+    assert.equal(result.status, 200);
+    assert.deepEqual(await result.json(), { businessAdminUrl: 'https://jenanpro.sa/admin' });
+    assert.equal((await fetch(origin + '/api/bridge/owner/overview', { headers: { cookie } })).status, 401);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    db.close();
+  }
+});

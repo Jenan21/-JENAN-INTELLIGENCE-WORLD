@@ -11,11 +11,12 @@
 | `services/data-center/version-selection.ts` | `src/knowledge/version-selection.mjs` | قواعد اختيار نسخة المعرفة المفضلة وفترات الصلاحية |
 | `services/data-center/version-checksum.ts` | `src/knowledge/version-checksum.mjs` | التحقق من SHA-256 للنسخ ومصادرها |
 | `lib/academy/academy-engine.ts` — `requireScore`, `deriveLevel`, `statusAfterRemedial` | `src/academy/assessment-policy.mjs` | معايير الاختبارات والتأهيل دون الاعتماد على Prisma |
+| `lib/academy/academy-engine.ts` — `reviewAcademicCertification` | `src/academy/certification-policy.mjs` | شروط المهارات والاختبارات الحرجة؛ تقييم فقط بدون إصدار شهادات تلقائي |
 | `services/academy/workforce-service.ts` + `src/core.mjs` القائم في عالم الذكاء | `src/factory/production-plan.mjs` | تخطيط الاحتياج ومراجعة المؤهلات والمخزون والمعرفة (قراءة فقط) |
 
 نقلت قواعد مستقلة إلى ملفات `mjs` قابلة للعمل مع Node.js الموجود في عالم الذكاء دون أي تبعيات مدفوعة. الإضافات على السياسات موضحة صراحة؛ محرك التخطيط الجديد ليس إعادة تقديم محرك التصنيع كأنه روبوت تنفيذي.
 
-**الاختبار المقترح:** `node --test tests/migrated-core.test.mjs`، ثم `npm test` و`npm run verify:catalog`. لا توجد GitHub Actions جديدة في هذا الفرع.
+**الاختبار المقترح:** `node --test tests/migrated-core.test.mjs tests/certification-policy.test.mjs`، ثم `npm test` و`npm run verify:catalog`. لا توجد GitHub Actions جديدة في هذا الفرع.
 
 ## ما يحتاج ترحيلًا معماريًا — وليس نسخ الملفات فقط
 

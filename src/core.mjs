@@ -58,6 +58,16 @@ export function openStore(file = ':memory:') {
       id TEXT PRIMARY KEY, event TEXT NOT NULL, actor TEXT NOT NULL, entity TEXT NOT NULL,
       metadata TEXT NOT NULL, occurred_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS sso_tickets (
+      ticket TEXT PRIMARY KEY, user_id TEXT NOT NULL, role TEXT NOT NULL,
+      email TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sso_tickets_expiry ON sso_tickets(expires_at);
+    CREATE TABLE IF NOT EXISTS sessions (
+      token TEXT PRIMARY KEY, user_id TEXT NOT NULL, role TEXT NOT NULL,
+      email TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at);
   `);
   return db;
 }
@@ -223,3 +233,50 @@ export function proposeExperiment(db,input) {
 export function listExperiments(db) {return rows(db,'SELECT * FROM experiments ORDER BY created_at DESC LIMIT 100').map(e=>({...e,parents:parse(e.parents),gene_ids:parse(e.gene_ids)}));}
 export function listAudit(db) {return rows(db,'SELECT * FROM audit ORDER BY occurred_at DESC LIMIT 100');}
 export function recordAudit(db, event, actor, entity, metadata = {}) { return audit(db, event, actor, entity, metadata); }
+
+export function issueSsoTicket(db, { userId, role, email, ttlMs = 60_000 }) {
+  const ticket = randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, '');
+  const expiresAt = Date.now() + ttlMs;
+  return transaction(db, () => {
+    execute(db, 'DELETE FROM sso_tickets WHERE expires_at < ?', Date.now());
+    execute(db, 'INSERT INTO sso_tickets VALUES (?,?,?,?,?,?)', ticket, userId, role, email, expiresAt, now());
+    audit(db, 'owner.sso_ticket_issued', userId, 'sso_ticket', { role, email });
+    return { ticket, expiresInSeconds: Math.floor(ttlMs / 1000) };
+  });
+}
+
+export function consumeSsoTicket(db, ticket) {
+  if (typeof ticket !== 'string' || !ticket.trim()) return null;
+  return transaction(db, () => {
+    const record = row(db, 'SELECT * FROM sso_tickets WHERE ticket=?', ticket);
+    if (!record) return null;
+    execute(db, 'DELETE FROM sso_tickets WHERE ticket=?', ticket);
+    if (record.expires_at < Date.now()) return null;
+    return record;
+  });
+}
+
+export function createSession(db, { userId, role, email, ttlMs = 3600_000 }) {
+  const token = randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, '');
+  const expiresAt = Date.now() + ttlMs;
+  return transaction(db, () => {
+    execute(db, 'DELETE FROM sessions WHERE expires_at < ?', Date.now());
+    execute(db, 'INSERT INTO sessions VALUES (?,?,?,?,?,?)', token, userId, role, email, expiresAt, now());
+    audit(db, 'owner.session_created', userId, 'session', { role, email });
+    return { token, expiresAt };
+  });
+}
+
+export function validateSession(db, token) {
+  if (typeof token !== 'string' || !token.trim()) return null;
+  const session = row(db, 'SELECT * FROM sessions WHERE token=? AND expires_at >= ?', token, Date.now());
+  return session || null;
+}
+
+export function revokeSession(db, token) {
+  if (typeof token !== 'string' || !token.trim()) return;
+  return transaction(db, () => {
+    execute(db, 'DELETE FROM sessions WHERE token=?', token);
+    audit(db, 'owner.session_revoked', 'owner', 'session', {});
+  });
+}

@@ -30,7 +30,7 @@ test('portal client is read-only and uses only the distinct portal credential', 
   assert.equal(calls[0].options.credentials, 'omit');
   assert.equal(calls[0].options.body, undefined);
 
-  await client.createSsoTicket({ userId: 'usr-1', role: 'ADMIN', email: 'owner@jenanpro.sa' });
+  await client.createSsoTicket({ userId: 'usr-1', role: 'SUPER_ADMIN', email: 'owner@jenanpro.sa' });
   assert.equal(calls[1].url, 'http://127.0.0.1:4317/api/bridge/owner/sso-ticket');
   assert.equal(calls[1].options.method, 'POST');
   assert.equal(calls[1].options.headers.authorization, 'Bearer ' + token('p'));
@@ -149,36 +149,55 @@ test('owner portal single-use SSO and two-way navigation lifecycle', async () =>
   try {
     const portal = createOwnerPortalClient({ baseUrl, portalToken: token('p') });
 
-    // 1. Issuing SSO ticket with valid admin role succeeds
+    // 1. Issuing SSO ticket with SUPER_ADMIN role succeeds
     const ticketRes = await portal.createSsoTicket({
       userId: 'usr-admin-123',
-      role: 'ADMIN',
+      role: 'SUPER_ADMIN',
       email: 'owner@jenanpro.sa',
     });
     assert.equal(ticketRes.ok, true);
     assert.ok(ticketRes.ticket && ticketRes.ticket.length >= 64);
-    assert.equal(ticketRes.expiresIn, 60);
-    assert.equal(ticketRes.launchPath, `/api/owner/sso?ticket=${ticketRes.ticket}`);
+    assert.equal(ticketRes.expiresInSeconds, 60);
+    assert.equal(ticketRes.exchangePath, '/api/owner/sso');
 
-    // 2. Issuing SSO ticket with unauthorized role is rejected (403)
+    // 2. Issuing SSO ticket with ordinary ADMIN role is strictly rejected (403)
     await assert.rejects(portal.createSsoTicket({
-      userId: 'usr-member-456',
+      userId: 'usr-admin-456',
+      role: 'ADMIN',
+      email: 'admin@jenanpro.sa',
+    }), e => e.code === 'BRIDGE_HTTP_ERROR' && e.status === 403);
+
+    // 3. Issuing SSO ticket with MEMBER role is strictly rejected (403)
+    await assert.rejects(portal.createSsoTicket({
+      userId: 'usr-member-789',
       role: 'MEMBER',
       email: 'user@example.com',
     }), e => e.code === 'BRIDGE_HTTP_ERROR' && e.status === 403);
 
-    // 3. Issuing SSO ticket with wrong portal secret is rejected (401)
+    // 4. Issuing SSO ticket with wrong portal secret is rejected (401)
     const badPortal = createOwnerPortalClient({ baseUrl, portalToken: token('b') });
     await assert.rejects(badPortal.createSsoTicket({
       userId: 'usr-admin-123',
-      role: 'ADMIN',
+      role: 'SUPER_ADMIN',
     }), e => e.code === 'BRIDGE_HTTP_ERROR' && e.status === 401);
 
-    // 4. Redeeming ticket via GET /api/owner/sso returns 302 redirect and sets session cookie
-    const ssoUrl = new URL(ticketRes.launchPath, baseUrl);
-    const redeemRes = await fetch(ssoUrl, { redirect: 'manual' });
-    assert.equal(redeemRes.status, 302);
-    assert.equal(redeemRes.headers.get('location'), '/');
+    // 5. GET request with ticket in query string is strictly rejected (405) - never allow tickets in URLs!
+    const badGetUrl = new URL(`/api/owner/sso?ticket=${ticketRes.ticket}`, baseUrl);
+    const getRes = await fetch(badGetUrl);
+    assert.equal(getRes.status, 405);
+
+    // 6. Redeeming ticket via POST /api/owner/sso with ticket in body succeeds
+    const ssoUrl = new URL('/api/owner/sso', baseUrl);
+    const redeemRes = await fetch(ssoUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ticket: ticketRes.ticket }),
+    });
+    assert.equal(redeemRes.status, 200);
+    const redeemData = await redeemRes.json();
+    assert.equal(redeemData.ok, true);
+    assert.equal(redeemData.redirect, '/');
+
     const setCookie = redeemRes.headers.get('set-cookie');
     assert.ok(setCookie && setCookie.includes('jenan_owner='));
     assert.ok(setCookie.includes('HttpOnly'));
@@ -186,11 +205,15 @@ test('owner portal single-use SSO and two-way navigation lifecycle', async () =>
 
     const cookiePair = setCookie.split(';')[0]; // "jenan_owner=<token>"
 
-    // 5. Replaying the same ticket fails (single use)
-    const replayRes = await fetch(ssoUrl, { redirect: 'manual' });
+    // 7. Replaying the same ticket fails (atomic single-use consumption in SQLite)
+    const replayRes = await fetch(ssoUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ticket: ticketRes.ticket }),
+    });
     assert.equal(replayRes.status, 401);
 
-    // 6. Accessing owner admin endpoints with the redeemed session cookie succeeds
+    // 8. Accessing owner admin endpoints with the redeemed persistent session cookie succeeds
     const overviewRes = await fetch(new URL('/api/admin/overview', baseUrl), {
       headers: { cookie: cookiePair },
     });
@@ -198,7 +221,7 @@ test('owner portal single-use SSO and two-way navigation lifecycle', async () =>
     const overviewData = await overviewRes.json();
     assert.ok(overviewData.orders);
 
-    // 7. Reverse navigation back to Business Admin is available and matches configured destination
+    // 9. Reverse navigation back to Business Admin is available and matches configured destination
     const navRes = await fetch(new URL('/api/admin/navigation', baseUrl), {
       headers: { cookie: cookiePair },
     });
@@ -206,9 +229,26 @@ test('owner portal single-use SSO and two-way navigation lifecycle', async () =>
     const navData = await navRes.json();
     assert.equal(navData.businessAdminUrl, 'https://jenanpro.sa/admin');
 
-    // 8. Without session cookie, navigation and admin overview are rejected
-    const unauthNav = await fetch(new URL('/api/admin/navigation', baseUrl));
-    assert.equal(unauthNav.status, 401);
+    // 10. Logout revokes the session immediately from the database
+    const logoutRes = await fetch(new URL('/api/logout', baseUrl), {
+      method: 'POST',
+      headers: { cookie: cookiePair, origin: baseUrl.replace(/\/$/, '') },
+    });
+    assert.equal(logoutRes.status, 200);
+
+    // 11. Subsequent access with revoked session is rejected (401)
+    const afterLogoutNav = await fetch(new URL('/api/admin/navigation', baseUrl), {
+      headers: { cookie: cookiePair },
+    });
+    assert.equal(afterLogoutNav.status, 401);
+
+    // 12. Contract verification: overview matches expected schema
+    const portalOverview = await portal.getOverview();
+    assert.equal(portalOverview.name, 'JENAN INTELLIGENCE WORLD');
+    assert.ok(portalOverview.overview);
+    assert.ok(Array.isArray(portalOverview.components));
+    assert.ok(Array.isArray(portalOverview.recentOrders));
+    assert.ok(Array.isArray(portalOverview.recentExperiments));
   } finally {
     await new Promise(resolve => server.close(resolve));
     db.close();

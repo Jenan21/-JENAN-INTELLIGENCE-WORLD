@@ -7,13 +7,10 @@ import {
   addInventory, submitTaskResult, approveDelivery, listOrders, listResults,
   getOverview, createKnowledge, reviewKnowledge, listKnowledge, knowledgeForRobot,
   proposeExperiment, listExperiments, listAudit, recordAudit,
+  issueSsoTicket, consumeSsoTicket, createSession, validateSession, revokeSession,
 } from './core.mjs';
 
 const MAX_BODY = 120_000;
-const SESSIONS = new Map();
-const SESSION_TTL = 60 * 60 * 1000;
-const SSO_TICKETS = new Map();
-const SSO_TICKET_TTL = 60 * 1000;
 const BASE = new URL('../public/index.html', import.meta.url);
 const randomToken = () => randomBytes(32).toString('hex');
 
@@ -98,12 +95,11 @@ function cookieValue(req, name) {
   const pair = (req.headers.cookie || '').split(';').map(x => x.trim()).find(x => x.startsWith(`${name}=`));
   return pair?.slice(name.length + 1) || null;
 }
-function authenticated(req) {
+function authenticated(req, db) {
   const token = cookieValue(req, 'jenan_owner');
   if (!token) return false;
-  const session = SESSIONS.get(token);
-  if (!session || session < Date.now()) { SESSIONS.delete(token); return false; }
-  return true;
+  const session = validateSession(db, token);
+  return Boolean(session);
 }
 function originAllowed(req) {
   const origin = req.headers.origin;
@@ -112,8 +108,8 @@ function originAllowed(req) {
   try { return new URL(origin).host === host && ['http:', 'https:'].includes(new URL(origin).protocol); }
   catch { return false; }
 }
-function ownerRoute(req, res) {
-  if (!authenticated(req)) { send(res, 401, { error: 'Owner login required' }); return false; }
+function ownerRoute(req, res, db) {
+  if (!authenticated(req, db)) { send(res, 401, { error: 'Owner login required' }); return false; }
   if (req.method !== 'GET' && !originAllowed(req)) { send(res, 403, { error: 'Same-origin request required' }); return false; }
   return true;
 }
@@ -145,39 +141,31 @@ export function createServer(options = {}) {
         if (!originAllowed(req)) return send(res, 403, { error: 'Same-origin request required' });
         const body = await requestBody(req);
         if (!safeEqual(body.secret, ownerSecret)) return send(res, 401, { error: 'Invalid credentials' });
-        const session = randomToken();
-        SESSIONS.set(session, Date.now() + SESSION_TTL);
+        const session = createSession(db, { userId: 'owner', role: 'SUPER_ADMIN', email: 'owner@jenanpro.sa' });
         const secure = (options.secureCookie ?? process.env.JENAN_REQUIRE_HTTPS === '1') ? '; Secure' : '';
-        return send(res, 200, { ok: true }, { 'set-cookie': `jenan_owner=${session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600${secure}` });
+        return send(res, 200, { ok: true }, { 'set-cookie': `jenan_owner=${session.token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=3600${secure}` });
       }
       if (req.method === 'POST' && path === '/api/logout') {
-        if (!ownerRoute(req,res)) return;
-        SESSIONS.delete(cookieValue(req, 'jenan_owner'));
-        return send(res, 200, { ok: true }, { 'set-cookie': 'jenan_owner=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
+        if (!ownerRoute(req, res, db)) return;
+        const token = cookieValue(req, 'jenan_owner');
+        if (token) revokeSession(db, token);
+        return send(res, 200, { ok: true }, { 'set-cookie': 'jenan_owner=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0' });
       }
-      if (req.method === 'GET' && path === '/api/owner/sso') {
-        const ticket = url.searchParams.get('ticket');
-        if (!ticket || typeof ticket !== 'string' || !SSO_TICKETS.has(ticket)) {
-          return send(res, 401, { error: 'Invalid or expired SSO ticket' });
-        }
-        const record = SSO_TICKETS.get(ticket);
-        SSO_TICKETS.delete(ticket);
-        if (!record || record.expiresAt < Date.now()) {
-          return send(res, 401, { error: 'Invalid or expired SSO ticket' });
-        }
-        const session = randomToken();
-        SESSIONS.set(session, Date.now() + SESSION_TTL);
-        recordAudit(db, 'owner.sso_redeemed', record.userId, 'sso_session', { role: record.role, email: record.email });
+      // Secure SSO Exchange (POST ONLY - tickets NEVER appear in URLs or browser history)
+      if (path === '/api/owner/sso') {
+        if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed. Use POST to exchange SSO tickets.' });
+        const body = await requestBody(req);
+        const ticket = body?.ticket;
+        if (!ticket || typeof ticket !== 'string') return send(res, 400, { error: 'Missing or invalid ticket' });
+        const record = consumeSsoTicket(db, ticket);
+        if (!record) return send(res, 401, { error: 'Invalid or expired SSO ticket' });
+        if (record.role !== 'SUPER_ADMIN') return send(res, 403, { error: 'Only SUPER_ADMIN is authorized for owner portal' });
+        const session = createSession(db, { userId: record.user_id, role: record.role, email: record.email });
+        recordAudit(db, 'owner.sso_redeemed', record.user_id, 'session', { role: record.role, email: record.email });
         const secure = (options.secureCookie ?? process.env.JENAN_REQUIRE_HTTPS === '1') ? '; Secure' : '';
-        res.writeHead(302, {
-          location: '/',
-          'set-cookie': `jenan_owner=${session}; HttpOnly; SameSite=Lax; Path=/; Max-Age=3600${secure}`,
-          'cache-control': 'no-store',
-          'x-content-type-options': 'nosniff',
-          'x-frame-options': 'DENY',
+        return send(res, 200, { ok: true, redirect: '/' }, {
+          'set-cookie': `jenan_owner=${session.token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=3600${secure}`,
         });
-        res.end();
-        return;
       }
       if (path === '/api/bridge/owner/sso-ticket') {
         if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed' });
@@ -187,19 +175,17 @@ export function createServer(options = {}) {
         if (!safeEqual(token, portalKey)) return send(res, 401, { error: 'Unauthorized portal' });
         const body = await requestBody(req);
         const role = typeof body.role === 'string' ? body.role.trim().toUpperCase() : '';
-        if (!['ADMIN', 'SUPER_ADMIN', 'OWNER'].includes(role)) {
-          return send(res, 403, { error: 'Authorized role required for owner portal SSO' });
+        if (role !== 'SUPER_ADMIN') {
+          return send(res, 403, { error: 'Only SUPER_ADMIN is authorized for owner portal SSO' });
         }
         const userId = typeof body.userId === 'string' && body.userId.trim() ? body.userId.trim() : 'owner';
         const email = typeof body.email === 'string' && body.email.trim() ? body.email.trim() : 'owner@jenanpro.sa';
-        const ticket = randomToken();
-        SSO_TICKETS.set(ticket, { userId, role, email, expiresAt: Date.now() + SSO_TICKET_TTL });
-        recordAudit(db, 'owner.sso_ticket_issued', userId, 'sso_ticket', { role, email });
+        const ticketRes = issueSsoTicket(db, { userId, role, email, ttlMs: 60_000 });
         return send(res, 201, {
           ok: true,
-          ticket,
-          expiresIn: 60,
-          launchPath: `/api/owner/sso?ticket=${ticket}`,
+          ticket: ticketRes.ticket,
+          exchangePath: '/api/owner/sso',
+          expiresInSeconds: ticketRes.expiresInSeconds,
         });
       }
       // Dedicated read-only owner portal. This endpoint is never authenticated by a browser
@@ -249,7 +235,7 @@ export function createServer(options = {}) {
         return send(res, 200, reviewKnowledge(db, b.knowledgeId, 'independent-reviewer', b.decision));
       }
       if (!path.startsWith('/api/admin/')) return send(res, 404, { error: 'Route unavailable' });
-      if (!ownerRoute(req, res)) return;
+      if (!ownerRoute(req, res, db)) return;
       if (req.method === 'GET' && path === '/api/admin/navigation') return send(res, 200, { businessAdminUrl });
       if (req.method === 'GET' && path === '/api/admin/overview') return send(res, 200, getOverview(db));
       if (req.method === 'GET' && path === '/api/admin/orders') return send(res, 200, listOrders(db));

@@ -13,6 +13,7 @@ import { ensureModelRoutingSchema } from '../models/routing.mjs';
 import { ensureWorkforceTrainingSchema } from '../academy/workforce-upskilling.mjs';
 import { ensureRobotGovernanceSchema } from './governance.mjs';
 import { ensureDocumentCenterSchema } from '../documents/center.mjs';
+import { ensureWorldImmunitySchema } from '../security/world-immunity.mjs';
 
 export function initializePrivateFactoryStore(db) {
   ensureAcademySchema(db);
@@ -25,6 +26,8 @@ export function initializePrivateFactoryStore(db) {
   ensureWorkforceTrainingSchema(db);
   ensureRobotGovernanceSchema(db);
   ensureDocumentCenterSchema(db);
+  // Schema only: no security monitor, HTTP server, model, or worker is launched.
+  ensureWorldImmunitySchema(db);
   return Object.freeze({ initialized: true, serverStarted: false, robotsActivated: 0,
     externalModelCalls: 0, automaticTasks: false });
 }
@@ -50,6 +53,8 @@ export function privateFactorySnapshot(db) {
     governanceAssignments: count('robot_governance_roster'),
     documentCenterRecords: count('doc_center_records'),
     informationCenterInbox: count('central_information_intake'),
+    protectedWorlds: count('immunity_worlds'),
+    quarantinedWorlds: db.prepare("SELECT COUNT(*) AS n FROM immunity_worlds WHERE mode IN ('QUARANTINED','VERIFYING')").get().n,
     executableRobotsProducedByThisFactory: 0,
     automaticTasksStarted: 0,
     externalModelCalls: 0,

@@ -2,6 +2,7 @@ import http from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import {resolve} from 'node:path';
 import {
   DomainError, openStore, createOrder, routeSales, manufacturingReady,
   addInventory, submitTaskResult, approveDelivery, listOrders, listResults,
@@ -129,7 +130,8 @@ export function createServer(options = {}) {
     throw new Error('Portal credential must be distinct from all other credentials');
   }
   const businessAdminUrl = businessAdminLink(options.businessAdminUrl ?? process.env.JENAN_BUSINESS_ADMIN_URL);
-  const db = options.db ?? openStore(options.dbPath ?? process.env.JENAN_DB_PATH ?? './data/jenan-intelligence.sqlite');
+  const factoryPath = options.dbPath ?? process.env.JENAN_DB_PATH ?? './data/jenan-intelligence.sqlite';
+  const db = options.db ?? openStore(factoryPath);
   // Production must not silently bypass the persisted world immunity gateway.
   // Local legacy tests remain isolated until they explicitly enable it.
   const enforceImmunity = options.enforceImmunity === true ||
@@ -140,6 +142,8 @@ export function createServer(options = {}) {
   if (enforceImmunity) {
     const production = process.env.NODE_ENV === 'production';
     const separatePath = options.immunityDbPath ?? process.env.JENAN_IMMUNITY_DB_PATH;
+    if (production && (!separatePath || resolve(separatePath) === resolve(factoryPath)))
+      throw new Error('Production requires a separate, non-overlapping immunity database path');
     if (options.immunityDb) securityDb = options.immunityDb;
     else if (separatePath) securityDb = openImmunityStore(separatePath, {production});
     else if (production) throw new Error('Dedicated JENAN_IMMUNITY_DB_PATH required in production');

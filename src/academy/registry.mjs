@@ -62,6 +62,14 @@ export function ensureAcademySchema(db) {
       updated_at TEXT NOT NULL, FOREIGN KEY(program_id) REFERENCES academy_programs(id)
     );
     CREATE INDEX IF NOT EXISTS idx_academy_program_profiles ON academy_profiles(program_id,status);
+    CREATE TABLE IF NOT EXISTS academy_exam_definitions(
+      program_id TEXT NOT NULL, assessment_type TEXT NOT NULL,
+      passing_score INTEGER NOT NULL CHECK(passing_score BETWEEN 0 AND 100),
+      max_attempts INTEGER NOT NULL CHECK(max_attempts BETWEEN 1 AND 20),
+      critical INTEGER NOT NULL CHECK(critical IN (0,1)),
+      PRIMARY KEY(program_id,assessment_type),
+      FOREIGN KEY(program_id) REFERENCES academy_programs(id)
+    );
     CREATE TABLE IF NOT EXISTS academy_exam_attempts(
       id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, assessment_type TEXT NOT NULL,
       attempt_no INTEGER NOT NULL, score INTEGER NOT NULL, outcome TEXT NOT NULL,
@@ -89,10 +97,27 @@ export function createAcademyProgram(db, input, actor) {
       requested.some(x => !TYPES.includes(x)) || new Set(requested).size !== requested.length ||
       !['THEORY','PRACTICAL','BLIND'].every(x => requested.includes(x)))
     throw new DomainError('Academic program must require theory, practical and blind examinations');
+  const overrides=input?.examDefinitions??[];
+  if (!Array.isArray(overrides) || overrides.some(x=>!x||typeof x!=='object'||!requested.includes(x.assessmentType)) ||
+    new Set(overrides.map(x=>x.assessmentType)).size!==overrides.length)
+    throw new DomainError('Invalid academy exam definitions');
+  const examDefs=requested.map(type=>{
+    const custom=overrides.find(x=>x.assessmentType===type);
+    const passingScore=custom?.passingScore??70;
+    const maxAttempts=custom?.maxAttempts??3;
+    const critical=custom?.critical??true;
+    if(!Number.isInteger(passingScore)||passingScore<0||passingScore>100 ||
+      !Number.isInteger(maxAttempts)||maxAttempts<1||maxAttempts>20 ||
+      typeof critical!=='boolean')throw new DomainError('Invalid examination threshold');
+    return {type,passingScore,maxAttempts,critical};
+  });
   return transact(db, () => {
     const id = randomUUID();
     run(db, 'INSERT INTO academy_programs VALUES(?,?,?,?,?,?)',
       id, title, specialization, JSON.stringify(requested), actor.id, time());
+    for(const def of examDefs)
+      run(db,'INSERT INTO academy_exam_definitions VALUES(?,?,?,?,?)',
+        id,def.type,def.passingScore,def.maxAttempts,def.critical?1:0);
     audit(db, actor, 'academy.program.created', id, { specialization, requiredExams: requested });
     return { id, title, specialization, requiredExams: requested };
   });
@@ -153,10 +178,13 @@ export function recordAcademyExam(db, input, actor) {
     if (!allowed.includes(type)) throw new DomainError('Examination not required by program',409);
     const expected = type==='BLIND' && allowed.includes('REAL_WORLD') ? 'BLIND_CHALLENGE' : examStage[type];
     if (p.status !== expected) throw new DomainError('Exam not open for this candidate',409);
+    const definition=get(db,'SELECT passing_score,max_attempts,critical FROM academy_exam_definitions WHERE program_id=? AND assessment_type=?',p.program_id,type);
+    if(!definition)throw new DomainError('Examination definition missing',409);
     const count = get(db, 'SELECT COUNT(*) AS n FROM academy_exam_attempts WHERE profile_id=? AND assessment_type=?',id,type).n;
-    if (count >= 3) throw new DomainError('Exam attempt limit reached',409);
-    const outcome = score >= 70 ? 'PASSED':'FAILED';
-    const status = outcome === 'FAILED' ? (count >= 1 ? 'REJECTED' : 'REMEDIAL_TRAINING')
+    if (count >= definition.max_attempts) throw new DomainError('Exam attempt limit reached',409);
+    const outcome = score >= definition.passing_score ? 'PASSED':'FAILED';
+    const isFinalFailure=definition.critical && count>=1 || count+1>=definition.max_attempts;
+    const status = outcome === 'FAILED' ? (isFinalFailure ? 'REJECTED' : 'REMEDIAL_TRAINING')
       : type === 'BLIND' && allowed.includes('REAL_WORLD') ? 'REAL_WORLD_EXAM' : nextStage[type];
     const field = { THEORY:'theory_score',PRACTICAL:'practical_score',BLIND:'blind_score',REAL_WORLD:'real_world_score' }[type];
     run(db,'INSERT INTO academy_exam_attempts VALUES(?,?,?,?,?,?,?,?,?)',

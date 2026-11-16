@@ -18,6 +18,8 @@ const reviewer={id:'reviewer-01',role:'ACADEMY_REVIEWER'};
 const knowledgeReviewer={id:'knowledge-reviewer-01',role:'KNOWLEDGE_REVIEWER'};
 const member={id:'regular-01',role:'ADMIN'};
 const blueprintId=CATALOG.robots[0].id;
+const robotQuery=(id,world='business',mission='mission-one')=>({profileId:id,mission,
+  principal:{kind:'ROBOT',profileId:id,world,mission}});
 const setup=()=>{const db=openStore();ensureAcademySchema(db);ensureCentralKnowledgeSchema(db);return db;};
 function newCandidate(db,world='business',mission='mission-one') {
   const course=createAcademyProgram(db,{title:'Sales Expert',specialization:'sales'},owner);
@@ -97,21 +99,24 @@ test('knowledge stays draft until independent review and requires certified robo
     qualify(db,p.id);
     reviewAcademyCertification(db,p.id,reviewer);
     assignCertifiedRobotMission(db,{profileId:p.id,mission:'mission-one'},owner);
-    assert.deepEqual(retrieveCertifiedRobotKnowledge(db,{profileId:p.id,mission:'mission-one'}),[]);
+    assert.deepEqual(retrieveCertifiedRobotKnowledge(db,robotQuery(p.id)),[]);
     reviewCentralKnowledgeVersion(db,v.id,'APPROVED',knowledgeReviewer);
-    assert.deepEqual(retrieveCertifiedRobotKnowledge(db,{profileId:p.id,mission:'mission-one'}),[]);
+    assert.deepEqual(retrieveCertifiedRobotKnowledge(db,robotQuery(p.id)),[]);
+    assert.throws(()=>retrieveCertifiedRobotKnowledge(db,{
+      profileId:p.id,mission:'mission-one',principal:{kind:'ROBOT',profileId:'impostor',world:'business',mission:'mission-one'},
+    }),/Verified robot principal/);
     const grant=grantCertifiedRobotKnowledge(db,{
       sourceId:source.id,profileId:p.id,mission:'mission-one',
       expiresAt:new Date(Date.now()+3600000).toISOString(),
     },owner);
-    assert.equal(retrieveCertifiedRobotKnowledge(db,{profileId:p.id,mission:'mission-one'}).length,1);
-    assert.throws(()=>retrieveCertifiedRobotKnowledge(db,{profileId:p.id,mission:'wrong'}),/mission differs/);
+    assert.equal(retrieveCertifiedRobotKnowledge(db,robotQuery(p.id)).length,1);
+    assert.throws(()=>retrieveCertifiedRobotKnowledge(db,robotQuery(p.id,'business','wrong')),/mission differs/);
     assert.throws(()=>grantCertifiedRobotKnowledge(db,{
       sourceId:source.id,profileId:p.id,mission:'mission-one',
       expiresAt:new Date(Date.now()+3600000).toISOString(),
     },owner),/already exists/);
     revokeCentralKnowledgeGrant(db,grant.id,owner);
-    assert.deepEqual(retrieveCertifiedRobotKnowledge(db,{profileId:p.id,mission:'mission-one'}),[]);
+    assert.deepEqual(retrieveCertifiedRobotKnowledge(db,robotQuery(p.id)),[]);
   } finally {db.close();}
 });
 test('knowledge checksum detects tampering and drafts never leak to a robot',()=>{
@@ -133,9 +138,9 @@ test('knowledge checksum detects tampering and drafts never leak to a robot',()=
     reviewCentralKnowledgeVersion(db,v.id,'APPROVED',knowledgeReviewer);
     grantCertifiedRobotKnowledge(db,{sourceId:source.id,profileId:p.id,mission:'mission-one',
       expiresAt:new Date(Date.now()+3600000).toISOString()},owner);
-    assert.equal(retrieveCertifiedRobotKnowledge(db,{profileId:p.id,mission:'mission-one'}).length,1);
+    assert.equal(retrieveCertifiedRobotKnowledge(db,robotQuery(p.id)).length,1);
     db.prepare('UPDATE central_knowledge_versions SET content=? WHERE id=?').run('tampered',v.id);
-    assert.deepEqual(retrieveCertifiedRobotKnowledge(db,{profileId:p.id,mission:'mission-one'}),[]);
+    assert.deepEqual(retrieveCertifiedRobotKnowledge(db,robotQuery(p.id)),[]);
   } finally {db.close();}
 });
 test('knowledge world segregation blocks cross-world grants even for certified candidates',()=>{
@@ -153,6 +158,6 @@ test('knowledge world segregation blocks cross-world grants even for certified c
     assert.throws(()=>grantCertifiedRobotKnowledge(db,{
       sourceId:source.id,profileId:p.id,mission:'mission-one',expiresAt:new Date(Date.now()+3600000).toISOString(),
     },owner),/world mismatch/);
-    assert.deepEqual(retrieveCertifiedRobotKnowledge(db,{profileId:p.id,mission:'mission-one'}),[]);
+    assert.deepEqual(retrieveCertifiedRobotKnowledge(db,robotQuery(p.id,'market')),[]);
   } finally {db.close();}
 });

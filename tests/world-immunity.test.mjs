@@ -178,3 +178,22 @@ test('recovery approval demands separate probe evidence and rejects replayed suc
     assert.equal(gate.authorize(A2).world,'business');
   }finally{db.close();}
 });
+
+
+test('legacy recoveries are forced to repeat probes instead of trusting unverifiable evidence',()=>{
+  const {db,gate}=fixture();
+  try{
+    gate.quarantine('business','OWNER_ISOLATION','legacy-incident',OWNER);
+    gate.stageRecovery('business',A2,{
+      cleanWorkload:true,securityScan:true,storageIntegrity:true,credentialsRotated:true,
+    },'legacy-rebuild',OWNER);
+    gate.recordRecoveryProbe('business',true,'legacy-probe-1',MONITOR);
+    assert.equal(gate.inspect('business',OWNER).recoveryProbes,1);
+    db.exec('ALTER TABLE immunity_recovery DROP COLUMN first_probe_evidence');
+    ensureWorldImmunitySchema(db);
+    assert.equal(gate.inspect('business',OWNER).recoveryProbes,0);
+    assert.throws(()=>gate.approveRecovery('business',OWNER),/incomplete/);
+    assert.throws(()=>gate.authorize(A2),/Unauthorized world/);
+    assert.equal(gate.authorize(B).world,'software');
+  }finally{db.close();}
+});

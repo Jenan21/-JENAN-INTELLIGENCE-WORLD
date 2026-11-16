@@ -9,6 +9,10 @@ import {
   proposeExperiment, listExperiments, listAudit, recordAudit,
   issueSsoTicket, consumeSsoTicket, createSession, validateSession, revokeSession,
 } from './core.mjs';
+import {initializePrivateFactoryStore} from './factory/index.mjs';
+import {stageAuthenticatedRobotOrder} from './factory/bridge-intake.mjs';
+import {createWorldImmunity,ensureWorldImmunitySchema} from './security/world-immunity.mjs';
+import {createWorldGatewayAdmission} from './security/gateway-admission.mjs';
 
 const MAX_BODY = 120_000;
 const BASE = new URL('../public/index.html', import.meta.url);
@@ -125,6 +129,36 @@ export function createServer(options = {}) {
   }
   const businessAdminUrl = businessAdminLink(options.businessAdminUrl ?? process.env.JENAN_BUSINESS_ADMIN_URL);
   const db = options.db ?? openStore(options.dbPath ?? process.env.JENAN_DB_PATH ?? './data/jenan-intelligence.sqlite');
+  // Production must not silently bypass the persisted world immunity gateway.
+  // Local legacy tests remain isolated until they explicitly enable it.
+  const enforceImmunity = options.enforceImmunity === true ||
+    process.env.JENAN_WORLD_IMMUNITY_ENFORCE === '1' || process.env.NODE_ENV === 'production';
+  let worldGateway = null;
+  let immunity = null;
+  if (enforceImmunity) {
+    initializePrivateFactoryStore(db);
+    ensureWorldImmunitySchema(db);
+    const ownerUserId = options.ownerUserId ?? process.env.JENAN_INTELLIGENCE_OWNER_USER_ID;
+    immunity = createWorldImmunity(db, {ownerUserId});
+    let configuredPermissions;
+    try {
+      configuredPermissions = options.worldPermissions ??
+        JSON.parse(process.env.JENAN_WORLD_PERMISSIONS_JSON ?? '');
+    } catch {
+      throw new Error('Trusted per-world permissions configuration is required');
+    }
+    worldGateway = createWorldGatewayAdmission(immunity, {
+      worldPermissions: configuredPermissions,
+      maxBodyBytes: MAX_BODY,
+    });
+    // Bootstrap new worlds only. Existing/quarantined worlds are NEVER
+    // reactivated or rotated just because the application restarts.
+    for (const [world,token] of worlds) {
+      if (!db.prepare('SELECT world FROM immunity_worlds WHERE world=?').get(world)) {
+        immunity.enrollWorld(world, token, {id: ownerUserId, role: 'SUPER_ADMIN'});
+      }
+    }
+  }
   const html = readFileSync(BASE);
   const server = http.createServer(async (req, res) => {
     try {
@@ -216,12 +250,28 @@ export function createServer(options = {}) {
       }
       if (path.startsWith('/api/bridge/')) {
         const auth = req.headers.authorization || '';
-        const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
-        const matches = worlds.filter(([, key]) => safeEqual(key, token));
-        if (matches.length !== 1) return send(res, 401, { error: 'Unauthorized world' });
-        const [world] = matches[0];
+        let world;
+        if (worldGateway) {
+          const declaredLength = req.headers['content-length'];
+          const length = declaredLength === undefined ? null : Number(declaredLength);
+          // Identity and operation authorization occur before any body read.
+          const principal = worldGateway.authorizeOperation({
+            authorization: auth, method: req.method, path, contentLength: length,
+          });
+          world = principal.world;
+        } else {
+          // Legacy local-test behavior only: never used in production.
+          const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+          const matches = worlds.filter(([, key]) => safeEqual(key, token));
+          if (matches.length !== 1) return send(res, 401, { error: 'Unauthorized world' });
+          world = matches[0][0];
+        }
         if (req.method === 'POST' && path === '/api/bridge/orders') {
           const result = createOrder(db, world, await requestBody(req));
+          // A verified world may STAGE a draft intake only; this starts
+          // no manufacturing, model, robot, paid service or worker.
+          if (worldGateway && result.order.kind === 'ROBOT')
+            stageAuthenticatedRobotOrder(db, result.order.id, world);
           return send(res, result.created ? 201 : 200, result);
         }
         if (req.method === 'GET' && path === '/api/bridge/results') return send(res, 200, { results: listResults(db, world) });

@@ -9,6 +9,7 @@
  * before any /api/bridge/* order/result/knowledge endpoint is exposed.
  */
 import {DomainError} from '../core.mjs';
+import {verifyReadOnlyFallback} from './verified-fallback.mjs';
 
 export const BRIDGE_OPERATIONS=Object.freeze({
   'POST /api/bridge/orders':'orders:create',
@@ -40,12 +41,19 @@ export function createWorldGatewayAdmission(immunity,{worldPermissions,maxBodyBy
   }));
   if(!policies.size)throw new Error('No world permissions configured');
   const admittedPrincipals=new WeakSet();
+  const assertActive=principal=>{
+    if(!principal||typeof principal!=='object'||!admittedPrincipals.has(principal))
+      throw new DomainError('Unrecognized world principal',403);
+    immunity.assertWorldEpoch(principal.world,principal.credentialEpoch);
+    return true;
+  };
   return Object.freeze({
-    assertActive(principal){
-      if(!principal||typeof principal!=='object'||!admittedPrincipals.has(principal))
-        throw new DomainError('Unrecognized world principal',403);
-      immunity.assertWorldEpoch(principal.world,principal.credentialEpoch);
-      return true;
+    assertActive,
+    readSignedFallback({admission,snapshot,publicKey,service,at}){
+      return verifyReadOnlyFallback({
+        snapshot,publicKey,principal:admission,service,at,
+        assertActive,
+      });
     },
     /**
      * HTTP adapter must call before reading a request body or calling any

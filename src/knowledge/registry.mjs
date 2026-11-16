@@ -56,7 +56,9 @@ function parts(source,version){
 function academyProfile(db,profileId) {
   // No candidate is assumed to be a working robot: only independently certified profiles qualify for data access.
   const p=q(db,'SELECT id,world,specialization,mission,status FROM academy_profiles WHERE id=?',profileId);
-  if (!p || p.status!=='CERTIFIED') throw new DomainError('Certified academy profile required',403);
+  if (!p || p.status!=='CERTIFIED' ||
+    !q(db,'SELECT id FROM academy_certifications WHERE profile_id=? AND status=? AND expires_at>?',profileId,'CERTIFIED',iso()))
+    throw new DomainError('Certified academy profile required',403);
   return p;
 }
 export function ensureCentralKnowledgeSchema(db) {

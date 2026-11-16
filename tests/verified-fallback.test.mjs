@@ -5,6 +5,7 @@ import {fallbackSigningMessage,verifyReadOnlyFallback} from '../src/security/ver
 const {publicKey,privateKey}=generateKeyPairSync('ed25519');
 const time=Date.parse('2026-11-16T10:00:00.000Z');
 const principal={world:'business',permission:'results:read'};
+const assertActive=()=>true;
 function sample(){
   const payloadJson=JSON.stringify({summary:'approved public summary',count:3});
   const snapshot={
@@ -19,7 +20,7 @@ function sample(){
   return snapshot;
 }
 test('clean signed fallback is bound to healthy authorized world and is read-only',()=>{
-  const result=verifyReadOnlyFallback({snapshot:sample(),principal,service:'results',at:time,publicKey});
+  const result=verifyReadOnlyFallback({assertActive,snapshot:sample(),principal,service:'results',at:time,publicKey});
   assert.equal(result.source,'SIGNED_READ_ONLY_FALLBACK');
   assert.equal(result.world,'business');
   assert.equal(result.writesPermitted,false);
@@ -27,13 +28,30 @@ test('clean signed fallback is bound to healthy authorized world and is read-onl
 });
 test('fallback rejects tampered payload, unauthorized world and write-only permission',()=>{
   const snapshot=sample();
-  assert.throws(()=>verifyReadOnlyFallback({snapshot:{...snapshot,payloadJson:'{"summary":"tampered"}'},principal,service:'results',at:time,publicKey}),/Verified fallback unavailable/);
-  assert.throws(()=>verifyReadOnlyFallback({snapshot,principal:{world:'market',permission:'results:read'},service:'results',at:time,publicKey}),/Verified fallback unavailable/);
-  assert.throws(()=>verifyReadOnlyFallback({snapshot,principal:{world:'business',permission:'orders:create'},service:'results',at:time,publicKey}),/Verified fallback unavailable/);
+  assert.throws(()=>verifyReadOnlyFallback({assertActive,snapshot:{...snapshot,payloadJson:'{"summary":"tampered"}'},principal,service:'results',at:time,publicKey}),/Verified fallback unavailable/);
+  assert.throws(()=>verifyReadOnlyFallback({assertActive,snapshot,principal:{world:'market',permission:'results:read'},service:'results',at:time,publicKey}),/Verified fallback unavailable/);
+  assert.throws(()=>verifyReadOnlyFallback({assertActive,snapshot,principal:{world:'business',permission:'orders:create'},service:'results',at:time,publicKey}),/Verified fallback unavailable/);
 });
 test('fallback rejects expired, stale or wrong trust-anchor signatures',()=>{
   const snapshot=sample();
   const wrong=generateKeyPairSync('ed25519').publicKey;
-  assert.throws(()=>verifyReadOnlyFallback({snapshot,principal,service:'results',at:time+31_000,publicKey}),/Verified fallback unavailable/);
-  assert.throws(()=>verifyReadOnlyFallback({snapshot,principal,service:'results',at:time,publicKey:wrong}),/Verified fallback unavailable/);
+  assert.throws(()=>verifyReadOnlyFallback({assertActive,snapshot,principal,service:'results',at:time+31_000,publicKey}),/Verified fallback unavailable/);
+  assert.throws(()=>verifyReadOnlyFallback({assertActive,snapshot,principal,service:'results',at:time,publicKey:wrong}),/Verified fallback unavailable/);
+});
+
+
+test('fallback cannot be served without an active gateway admission, or after world quarantine',()=>{
+  const snapshot=sample();
+  assert.throws(()=>verifyReadOnlyFallback({snapshot,principal,service:'results',at:time,publicKey}),/Verified fallback unavailable/);
+  assert.throws(()=>verifyReadOnlyFallback({snapshot,principal,service:'results',at:time,publicKey,assertActive:()=>false}),/Verified fallback unavailable/);
+  assert.throws(()=>verifyReadOnlyFallback({snapshot,principal,service:'results',at:time,publicKey,assertActive:()=>{throw new Error('Quarantined');}}),/Verified fallback unavailable/);
+});
+test('signed fallback classification and exact service read scope cannot be substituted',()=>{
+  const snapshot=sample();
+  assert.throws(()=>verifyReadOnlyFallback({assertActive,snapshot:{...snapshot,classification:'UNVERIFIED'},principal,service:'results',at:time,publicKey}),/Verified fallback unavailable/);
+  assert.throws(()=>verifyReadOnlyFallback({assertActive,snapshot:{...snapshot,classification:'READ_ONLY_VERIFIED'},principal:{world:'business',permission:'orders:read'},service:'results',at:time,publicKey}),/Verified fallback unavailable/);
+  const changed={...snapshot,classification:'UNVERIFIED'};
+  changed.signature=sign(null,Buffer.from(fallbackSigningMessage(changed)),privateKey).toString('base64');
+  changed.classification='READ_ONLY_VERIFIED';
+  assert.throws(()=>verifyReadOnlyFallback({assertActive,snapshot:changed,principal,service:'results',at:time,publicKey}),/Verified fallback unavailable/);
 });

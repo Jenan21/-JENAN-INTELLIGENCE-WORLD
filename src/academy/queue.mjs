@@ -19,6 +19,10 @@ const tx=(db,fn)=>{
   try{const result=fn();db.exec('COMMIT');return result;}
   catch(e){db.exec('ROLLBACK');throw e;}
 };
+function queueAudit(db,actor,event,id){
+  run(db,'INSERT INTO academy_audit(id,actor_id,event,entity_id,metadata,at) VALUES(?,?,?,?,?,?)',
+    randomUUID(),actor.id,event,id,'{}',now());
+}
 function owner(actor){
   if(!actor||actor.role!=='SUPER_ADMIN'||typeof actor.id!=='string'||!actor.id.trim())
     throw new DomainError('Owner authorization required',403);
@@ -58,6 +62,7 @@ export function enqueueAcademyWork(db,input,actor){
     const id=randomUUID();
     run(db,'INSERT INTO academy_work_queue(id,profile_id,kind,idempotency_key,status,created_by,created_at) VALUES(?,?,?,?,?,?,?)',
       id,profileId,kind,idempotencyKey,'PENDING_APPROVAL',actor.id,now());
+    queueAudit(db,actor,'academy.queue.enqueued',id);
     return {id,kind,status:'PENDING_APPROVAL',created:true,executed:false};
   });
 }
@@ -69,6 +74,7 @@ export function approveAcademyWorkHandoff(db,jobId,actor){
     if(job.status!=='PENDING_APPROVAL')throw new DomainError('Queue item is not pending',409);
     run(db,'UPDATE academy_work_queue SET status=?,approved_by=?,approved_at=? WHERE id=?',
       'READY_FOR_MANUAL_HANDOFF',actor.id,now(),jobId);
+    queueAudit(db,actor,'academy.queue.handoff_approved',jobId);
     return {id:jobId,status:'READY_FOR_MANUAL_HANDOFF',executed:false,workerStarted:false};
   });
 }
@@ -79,6 +85,7 @@ export function cancelAcademyWork(db,jobId,actor){
     if(!job)throw new DomainError('Academy queue item not found',404);
     if(job.status==='CANCELLED')throw new DomainError('Already cancelled',409);
     run(db,'UPDATE academy_work_queue SET status=? WHERE id=?','CANCELLED',jobId);
+    queueAudit(db,actor,'academy.queue.cancelled',jobId);
     return {id:jobId,status:'CANCELLED',executed:false};
   });
 }

@@ -26,7 +26,36 @@ function validateConfig(worldEndpoints){
     return {world,url:parseEndpoint(url)};
   });
 }
-export function createWorldHealthMonitor({worldEndpoints,immunity,actor,fetchImpl=fetch,timeoutMs=3000}={}){
+async function readBoundedHealthJson(response,maxBytes){
+  const mime=response.headers?.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+  if(mime!=='application/json')throw new Error('Health response must be JSON');
+  const declared=response.headers?.get('content-length');
+  if(declared!==null&&declared!==undefined){
+    if(!/^\d+$/.test(declared)||Number(declared)>maxBytes)throw new Error('Oversized health response');
+  }
+  if(!response.body||typeof response.body.getReader!=='function')
+    throw new Error('Health response streaming unavailable');
+  const reader=response.body.getReader();
+  const chunks=[];let length=0;
+  try{
+    while(true){
+      const {done,value}=await reader.read();
+      if(done)break;
+      length+=value.byteLength;
+      if(length>maxBytes)throw new Error('Oversized health response');
+      chunks.push(Buffer.from(value));
+    }
+  }catch(err){
+    await reader.cancel().catch(()=>{});
+    throw err;
+  }finally{
+    reader.releaseLock();
+  }
+  if(length===0)throw new Error('Empty health response');
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+export function createWorldHealthMonitor({worldEndpoints,immunity,actor,fetchImpl=fetch,timeoutMs=3000,maxResponseBytes=4096}={}){
   const entries=validateConfig(worldEndpoints);
   if(!immunity||typeof immunity.recordOutcome!=='function'||typeof immunity.inspect!=='function')
     throw new Error('Trusted immunity service required');
@@ -34,6 +63,8 @@ export function createWorldHealthMonitor({worldEndpoints,immunity,actor,fetchImp
     throw new Error('Verified independent monitor required');
   if(!Number.isSafeInteger(timeoutMs)||timeoutMs<100||timeoutMs>30_000)
     throw new Error('Invalid monitor timeout');
+  if(!Number.isSafeInteger(maxResponseBytes)||maxResponseBytes<64||maxResponseBytes>16_384)
+    throw new Error('Invalid health response size cap');
   const ownerActor=actor; // caller must provide an authenticated internal monitor principal
   return Object.freeze({
     async runOnce(){
@@ -47,7 +78,7 @@ export function createWorldHealthMonitor({worldEndpoints,immunity,actor,fetchImp
             headers:{accept:'application/json'},signal:AbortSignal.timeout(timeoutMs),
           });
           if(response.status===200){
-            const body=await response.json();
+            const body=await readBoundedHealthJson(response,maxResponseBytes);
             healthy=Boolean(body&&body.status==='ok'&&body.world===world);
             errorCode=healthy?'OK':'UNEXPECTED_HEALTH_PAYLOAD';
           }else errorCode='HTTP_FAILURE';

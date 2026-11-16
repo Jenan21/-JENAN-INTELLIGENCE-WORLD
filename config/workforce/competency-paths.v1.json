@@ -1,0 +1,352 @@
+{
+  "schemaVersion": "1.0",
+  "programId": "JENAN_37_SPECIALIST_UPSKILLING",
+  "targetPopulation": 37,
+  "identityVerification": "REQUIRED_BEFORE_ASSIGNMENT",
+  "estimatedRosterIsNotVerified": true,
+  "executionPolicy": "NO_AUTOMATIC_RUN_NO_PAID_MODELS",
+  "status": "PLAN_ONLY",
+  "teams": [
+    {
+      "id": "visual-ux",
+      "title": "هندسة تجربة المستخدم والتصميم البصري",
+      "world": "business",
+      "role": "UI_UX",
+      "score": 94,
+      "gate": [
+        "visual_consistency",
+        "accessibility",
+        "responsive"
+      ],
+      "skills": [
+        "Design Systems",
+        "Figma Variables",
+        "RTL Arabic UX",
+        "WCAG 2.2 AA",
+        "Responsive Layout",
+        "Visual Regression"
+      ],
+      "practice": [
+        "Audit existing home and projects screens against approved design",
+        "Build a reusable RTL component specification",
+        "Produce responsive desktop/tablet/mobile layout and accessibility report"
+      ],
+      "deliverable": "Design tokens, responsive specs, accessibility evidence and reviewed visual comparisons",
+      "seats": 5,
+      "teamId": "TEAM-01",
+      "status": "CURRICULUM_READY_NO_ROBOTS_ASSIGNED",
+      "qualityRubric": {
+        "professionalQuality": 94,
+        "codeOrMethodCorrectness": 90,
+        "securityAndPrivacy": 90,
+        "documentation": 85,
+        "independentReview": 90
+      },
+      "requiresEvidence": [
+        "baseline_assessment",
+        "training_artifact",
+        "automated_or_manual_test_report",
+        "independent_review",
+        "owner_approval_for_any_execution"
+      ],
+      "externalProviderCallsAllowed": false,
+      "autonomousProductionChangesAllowed": false
+    },
+    {
+      "id": "frontend",
+      "title": "تطوير واجهات حلول الأعمال",
+      "world": "business",
+      "role": "FRONTEND",
+      "score": 92,
+      "gate": [
+        "typecheck",
+        "component_tests",
+        "accessibility"
+      ],
+      "skills": [
+        "React",
+        "Next.js",
+        "TypeScript",
+        "CSS Modules",
+        "SSR and Hydration",
+        "Keyboard and RTL Testing"
+      ],
+      "practice": [
+        "Implement a nonproduction page from approved Figma spec",
+        "Create typed reusable components",
+        "Write component and accessibility tests"
+      ],
+      "deliverable": "Reviewed PR in an isolated branch with screenshots and reproducible tests",
+      "seats": 5,
+      "teamId": "TEAM-02",
+      "status": "CURRICULUM_READY_NO_ROBOTS_ASSIGNED",
+      "qualityRubric": {
+        "professionalQuality": 92,
+        "codeOrMethodCorrectness": 90,
+        "securityAndPrivacy": 90,
+        "documentation": 85,
+        "independentReview": 90
+      },
+      "requiresEvidence": [
+        "baseline_assessment",
+        "training_artifact",
+        "automated_or_manual_test_report",
+        "independent_review",
+        "owner_approval_for_any_execution"
+      ],
+      "externalProviderCallsAllowed": false,
+      "autonomousProductionChangesAllowed": false
+    },
+    {
+      "id": "business-services",
+      "title": "محركات وخدمات حلول الأعمال",
+      "world": "business",
+      "role": "BUSINESS_ENGINEERING",
+      "score": 90,
+      "gate": [
+        "contract_tests",
+        "privacy",
+        "data_integrity"
+      ],
+      "skills": [
+        "Business Workflows",
+        "Market Analysis Contracts",
+        "Next API Routes",
+        "Validation",
+        "Authorization",
+        "TypeScript"
+      ],
+      "practice": [
+        "Model service input output contract without changing production",
+        "Write test cases for project analysis",
+        "Document missing datasets and fallbacks"
+      ],
+      "deliverable": "Versioned service contract, typed implementation and test evidence",
+      "seats": 5,
+      "teamId": "TEAM-03",
+      "status": "CURRICULUM_READY_NO_ROBOTS_ASSIGNED",
+      "qualityRubric": {
+        "professionalQuality": 90,
+        "codeOrMethodCorrectness": 90,
+        "securityAndPrivacy": 90,
+        "documentation": 85,
+        "independentReview": 90
+      },
+      "requiresEvidence": [
+        "baseline_assessment",
+        "training_artifact",
+        "automated_or_manual_test_report",
+        "independent_review",
+        "owner_approval_for_any_execution"
+      ],
+      "externalProviderCallsAllowed": false,
+      "autonomousProductionChangesAllowed": false
+    },
+    {
+      "id": "intelligence-platform",
+      "title": "البنية البرمجية ومحركات عالم الذكاء",
+      "world": "intelligence",
+      "role": "INTELLIGENCE_ENGINEERING",
+      "score": 93,
+      "gate": [
+        "world_isolation",
+        "secrets_safety",
+        "test_pass"
+      ],
+      "skills": [
+        "Node.js",
+        "SQLite",
+        "Secure Service Bridges",
+        "Model Routing DRY_RUN",
+        "Idempotency",
+        "Observability"
+      ],
+      "practice": [
+        "Audit world isolation in a local fixture",
+        "Implement manual-only task state transitions",
+        "Review routing budget caps without provider calls"
+      ],
+      "deliverable": "Audited private engine patch and verified isolation tests",
+      "seats": 5,
+      "teamId": "TEAM-04",
+      "status": "CURRICULUM_READY_NO_ROBOTS_ASSIGNED",
+      "qualityRubric": {
+        "professionalQuality": 93,
+        "codeOrMethodCorrectness": 90,
+        "securityAndPrivacy": 90,
+        "documentation": 85,
+        "independentReview": 90
+      },
+      "requiresEvidence": [
+        "baseline_assessment",
+        "training_artifact",
+        "automated_or_manual_test_report",
+        "independent_review",
+        "owner_approval_for_any_execution"
+      ],
+      "externalProviderCallsAllowed": false,
+      "autonomousProductionChangesAllowed": false
+    },
+    {
+      "id": "academy-factory",
+      "title": "الأكاديمية ومصنع الروبوتات",
+      "world": "intelligence",
+      "role": "FACTORY_ENGINEERING",
+      "score": 93,
+      "gate": [
+        "certification",
+        "approval",
+        "no_execution"
+      ],
+      "skills": [
+        "Academy Qualification",
+        "Robot Blueprint Contracts",
+        "Skill Passports",
+        "Certification Expiry",
+        "Production Batches",
+        "Tool Governance"
+      ],
+      "practice": [
+        "Trace a candidate from admission to review in test DB",
+        "Check factory batch certificate and owner gates",
+        "Design a genetic experiment proposal without execution"
+      ],
+      "deliverable": "Factory and academy implementation plus certificate, expiry and audit tests",
+      "seats": 5,
+      "teamId": "TEAM-05",
+      "status": "CURRICULUM_READY_NO_ROBOTS_ASSIGNED",
+      "qualityRubric": {
+        "professionalQuality": 93,
+        "codeOrMethodCorrectness": 90,
+        "securityAndPrivacy": 90,
+        "documentation": 85,
+        "independentReview": 90
+      },
+      "requiresEvidence": [
+        "baseline_assessment",
+        "training_artifact",
+        "automated_or_manual_test_report",
+        "independent_review",
+        "owner_approval_for_any_execution"
+      ],
+      "externalProviderCallsAllowed": false,
+      "autonomousProductionChangesAllowed": false
+    },
+    {
+      "id": "quality-security",
+      "title": "ضمان الجودة والأمن والإصدارات",
+      "world": "shared",
+      "role": "QA_SECURITY",
+      "score": 95,
+      "gate": [
+        "security",
+        "accessibility",
+        "reproducibility"
+      ],
+      "skills": [
+        "Threat Modelling",
+        "Unit/Integration Tests",
+        "Secure SSO",
+        "WCAG 2.2 AA",
+        "Static Analysis",
+        "CI Billing Awareness"
+      ],
+      "practice": [
+        "Create local reproducible test matrix",
+        "Verify unauthorized and cross-world requests rejected",
+        "Document release checklist and stop conditions"
+      ],
+      "deliverable": "Independent QA verdict with evidence and no unapproved remote CI",
+      "seats": 5,
+      "teamId": "TEAM-06",
+      "status": "CURRICULUM_READY_NO_ROBOTS_ASSIGNED",
+      "qualityRubric": {
+        "professionalQuality": 95,
+        "codeOrMethodCorrectness": 90,
+        "securityAndPrivacy": 90,
+        "documentation": 85,
+        "independentReview": 90
+      },
+      "requiresEvidence": [
+        "baseline_assessment",
+        "training_artifact",
+        "automated_or_manual_test_report",
+        "independent_review",
+        "owner_approval_for_any_execution"
+      ],
+      "externalProviderCallsAllowed": false,
+      "autonomousProductionChangesAllowed": false
+    },
+    {
+      "id": "data-knowledge",
+      "title": "البيانات والتكامل ومركز المعلومات",
+      "world": "shared",
+      "role": "DATA_KNOWLEDGE",
+      "score": 92,
+      "gate": [
+        "provenance",
+        "grants",
+        "integrity"
+      ],
+      "skills": [
+        "Schema Mapping",
+        "Provenance",
+        "Knowledge Review",
+        "Data Validation",
+        "World/Mission Grants",
+        "Documentation"
+      ],
+      "practice": [
+        "Map Business World knowledge records to target schema",
+        "Create synthetic migration reconciliation report",
+        "Test knowledge checksum and expired grant behaviour"
+      ],
+      "deliverable": "Migration plan, verified checksums, evidence log and data quality report",
+      "seats": 5,
+      "teamId": "TEAM-07",
+      "status": "CURRICULUM_READY_NO_ROBOTS_ASSIGNED",
+      "qualityRubric": {
+        "professionalQuality": 92,
+        "codeOrMethodCorrectness": 90,
+        "securityAndPrivacy": 90,
+        "documentation": 85,
+        "independentReview": 90
+      },
+      "requiresEvidence": [
+        "baseline_assessment",
+        "training_artifact",
+        "automated_or_manual_test_report",
+        "independent_review",
+        "owner_approval_for_any_execution"
+      ],
+      "externalProviderCallsAllowed": false,
+      "autonomousProductionChangesAllowed": false
+    }
+  ],
+  "oversightRoles": [
+    {
+      "slot": "OVERSIGHT-01",
+      "role": "PROGRAM_LEAD",
+      "description": "توزيع الأعمال والتبعيات والتقارير دون تنفيذ"
+    },
+    {
+      "slot": "OVERSIGHT-02",
+      "role": "INDEPENDENT_QUALITY_LEAD",
+      "description": "مراجعة الأداء والجودة والتصعيد دون اعتماد ذاتي"
+    }
+  ],
+  "phases": [
+    "Confirm real roster, status and qualifications",
+    "Baseline per specialty with synthetic tasks only",
+    "Five-member cohort training and independent reviews",
+    "Limited approved pilot on isolated branches",
+    "Gradual promotion subject to evidence and explicit budget approval"
+  ],
+  "releaseRules": {
+    "minimumPassingRubricScore": 90,
+    "ownerApprovalForExecution": true,
+    "noApprovalFromSameEvaluator": true,
+    "requireProvenanceForKnowledge": true,
+    "requireTestsBeforeIntegration": true
+  }
+}

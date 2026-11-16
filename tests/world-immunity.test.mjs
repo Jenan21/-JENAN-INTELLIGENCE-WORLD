@@ -132,3 +132,17 @@ test('rate anomaly counters reset on a new interval, reducing false quarantine a
     assert.equal(gate.authorize(B).world,'software');
   }finally{db.close();}
 });
+
+test('late healthy response cannot close an expired half-open circuit',()=>{
+  const {db,gate,setTime}=fixture();
+  try{
+    gate.recordOutcome('business',false,MONITOR);
+    gate.recordOutcome('business',false,MONITOR);
+    setTime(1051);
+    assert.equal(gate.authorize(A).mode,'PROBING');
+    setTime(1103);
+    assert.equal(gate.recordOutcome('business',true,MONITOR).mode,'CIRCUIT_OPEN');
+    assert.equal(gate.inspect('business',OWNER).mode,'CIRCUIT_OPEN');
+    assert.equal(gate.authorize(B).world,'software');
+  }finally{db.close();}
+});

@@ -8,6 +8,7 @@ import { ensureAcademyCurriculumSchema } from '../academy/curriculum.mjs';
 import { ensureAcademyQueueSchema } from '../academy/queue.mjs';
 import { ensureCentralKnowledgeSchema } from '../knowledge/registry.mjs';
 import { ensureFactorySchema } from './production-service.mjs';
+import { ensureFactoryBridgeIntakeSchema } from './bridge-intake.mjs';
 import { ensureModelRoutingSchema } from '../models/routing.mjs';
 
 export function initializePrivateFactoryStore(db) {
@@ -16,6 +17,7 @@ export function initializePrivateFactoryStore(db) {
   ensureAcademyQueueSchema(db);
   ensureCentralKnowledgeSchema(db);
   ensureFactorySchema(db);
+  ensureFactoryBridgeIntakeSchema(db);
   ensureModelRoutingSchema(db);
   return Object.freeze({ initialized: true, serverStarted: false, robotsActivated: 0,
     externalModelCalls: 0, automaticTasks: false });
@@ -36,6 +38,7 @@ export function privateFactorySnapshot(db) {
     knowledgeVersions: count('central_knowledge_versions'),
     knowledgeGrants: count('central_knowledge_grants'),
     productionBatches: count('factory_batches'),
+    stagedBridgeRobotOrders: count('factory_bridge_intake'),
     modelCatalogEntries: count('model_catalog'),
     executableRobotsProducedByThisFactory: 0,
     automaticTasksStarted: 0,

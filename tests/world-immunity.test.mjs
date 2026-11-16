@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {openStore} from '../src/core.mjs';
-import {createWorldImmunity,ensureWorldImmunitySchema} from '../src/security/world-immunity.mjs';
+import {createWorldImmunity,ensureWorldImmunitySchema,verifyWorldImmunityAudit} from '../src/security/world-immunity.mjs';
 
 const OWNER={id:'owner-identity',role:'SUPER_ADMIN'};
 const OTHER_ADMIN={id:'someone-else',role:'SUPER_ADMIN'};
@@ -195,5 +195,33 @@ test('legacy recoveries are forced to repeat probes instead of trusting unverifi
     assert.throws(()=>gate.approveRecovery('business',OWNER),/incomplete/);
     assert.throws(()=>gate.authorize(A2),/Unauthorized world/);
     assert.equal(gate.authorize(B).world,'software');
+  }finally{db.close();}
+});
+
+test('audit chain detects evidence mutation without affecting any other world',()=>{
+  const {db,gate}=fixture();
+  try{
+    gate.recordOutcome('business',false,MONITOR);
+    gate.recordOutcome('business',true,MONITOR);
+    assert.equal(verifyWorldImmunityAudit(db,'business').valid,true);
+    assert.ok(verifyWorldImmunityAudit(db,'business').verifiedEvents>=2);
+    assert.equal(verifyWorldImmunityAudit(db,'software').valid,true);
+    db.prepare("UPDATE immunity_audit SET evidence_reference='tampered-evidence' WHERE world='business' AND event='HEALTHY'").run();
+    assert.equal(verifyWorldImmunityAudit(db,'business').valid,false);
+    assert.equal(verifyWorldImmunityAudit(db,'software').valid,true);
+    assert.equal(gate.authorize(B).world,'software');
+  }finally{db.close();}
+});
+test('legacy audit events are explicitly marked unverifiable while new entries chain',()=>{
+  const {db,gate}=fixture();
+  try{
+    db.prepare("INSERT INTO immunity_audit(id,world,event,actor_id,evidence_reference,created_at) VALUES(?,?,?,?,?,?)")
+      .run('legacy-entry','business','LEGACY','legacy-actor','old-record','2026-01-01T00:00:00.000Z');
+    gate.recordOutcome('business',true,MONITOR);
+    const result=verifyWorldImmunityAudit(db,'business');
+    assert.equal(result.valid,true);
+    assert.equal(result.legacyEvents,1);
+    assert.ok(result.verifiedEvents>=2);
+    assert.equal(result.externalCheckpointRequired,true);
   }finally{db.close();}
 });

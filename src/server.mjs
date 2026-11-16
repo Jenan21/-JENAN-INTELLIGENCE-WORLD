@@ -6,12 +6,11 @@ import {
   DomainError, openStore, createOrder, routeSales, manufacturingReady,
   addInventory, submitTaskResult, approveDelivery, listOrders, listResults,
   getOverview, createKnowledge, reviewKnowledge, listKnowledge, knowledgeForRobot,
-  proposeExperiment, listExperiments, listAudit,
+  proposeExperiment, listExperiments, listAudit, recordAudit,
+  issueSsoTicket, consumeSsoTicket, createSession, validateSession, revokeSession,
 } from './core.mjs';
 
 const MAX_BODY = 120_000;
-const SESSIONS = new Map();
-const SESSION_TTL = 60 * 60 * 1000;
 const BASE = new URL('../public/index.html', import.meta.url);
 const randomToken = () => randomBytes(32).toString('hex');
 
@@ -25,6 +24,22 @@ function envSecret(x, label) {
     throw new Error(`${label} must be a real random secret of 32+ characters`);
   }
   return x;
+}
+function businessAdminLink(value) {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    const loopback = url.hostname === '127.0.0.1' || url.hostname === '[::1]' || url.hostname === 'localhost';
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) {
+      throw new Error('Business admin URL must use HTTPS');
+    }
+    if (url.username || url.password || url.search || url.hash || !['/admin', '/admin/'].includes(url.pathname)) {
+      throw new Error('Business admin URL must be the fixed /admin path');
+    }
+    return url.origin + '/admin';
+  } catch {
+    throw new Error('JENAN_BUSINESS_ADMIN_URL must be a valid private configured admin destination');
+  }
 }
 function tokensFromConfig(value) {
   let parsed;
@@ -80,12 +95,11 @@ function cookieValue(req, name) {
   const pair = (req.headers.cookie || '').split(';').map(x => x.trim()).find(x => x.startsWith(`${name}=`));
   return pair?.slice(name.length + 1) || null;
 }
-function authenticated(req) {
+function authenticated(req, db) {
   const token = cookieValue(req, 'jenan_owner');
   if (!token) return false;
-  const session = SESSIONS.get(token);
-  if (!session || session < Date.now()) { SESSIONS.delete(token); return false; }
-  return true;
+  const session = validateSession(db, token);
+  return Boolean(session);
 }
 function originAllowed(req) {
   const origin = req.headers.origin;
@@ -94,8 +108,8 @@ function originAllowed(req) {
   try { return new URL(origin).host === host && ['http:', 'https:'].includes(new URL(origin).protocol); }
   catch { return false; }
 }
-function ownerRoute(req, res) {
-  if (!authenticated(req)) { send(res, 401, { error: 'Owner login required' }); return false; }
+function ownerRoute(req, res, db) {
+  if (!authenticated(req, db)) { send(res, 401, { error: 'Owner login required' }); return false; }
   if (req.method !== 'GET' && !originAllowed(req)) { send(res, 403, { error: 'Same-origin request required' }); return false; }
   return true;
 }
@@ -109,6 +123,7 @@ export function createServer(options = {}) {
   if (portalKey && [ownerSecret, reviewerSecret, ...worlds.map(([, key]) => key)].some((key) => safeEqual(key, portalKey))) {
     throw new Error('Portal credential must be distinct from all other credentials');
   }
+  const businessAdminUrl = businessAdminLink(options.businessAdminUrl ?? process.env.JENAN_BUSINESS_ADMIN_URL);
   const db = options.db ?? openStore(options.dbPath ?? process.env.JENAN_DB_PATH ?? './data/jenan-intelligence.sqlite');
   const html = readFileSync(BASE);
   const server = http.createServer(async (req, res) => {
@@ -126,15 +141,52 @@ export function createServer(options = {}) {
         if (!originAllowed(req)) return send(res, 403, { error: 'Same-origin request required' });
         const body = await requestBody(req);
         if (!safeEqual(body.secret, ownerSecret)) return send(res, 401, { error: 'Invalid credentials' });
-        const session = randomToken();
-        SESSIONS.set(session, Date.now() + SESSION_TTL);
+        const session = createSession(db, { userId: 'owner', role: 'SUPER_ADMIN', email: 'owner@jenanpro.sa' });
         const secure = (options.secureCookie ?? process.env.JENAN_REQUIRE_HTTPS === '1') ? '; Secure' : '';
-        return send(res, 200, { ok: true }, { 'set-cookie': `jenan_owner=${session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600${secure}` });
+        return send(res, 200, { ok: true }, { 'set-cookie': `jenan_owner=${session.token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=3600${secure}` });
       }
       if (req.method === 'POST' && path === '/api/logout') {
-        if (!ownerRoute(req,res)) return;
-        SESSIONS.delete(cookieValue(req, 'jenan_owner'));
-        return send(res, 200, { ok: true }, { 'set-cookie': 'jenan_owner=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
+        if (!ownerRoute(req, res, db)) return;
+        const token = cookieValue(req, 'jenan_owner');
+        if (token) revokeSession(db, token);
+        return send(res, 200, { ok: true }, { 'set-cookie': 'jenan_owner=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0' });
+      }
+      // Secure SSO Exchange (POST ONLY - tickets NEVER appear in URLs or browser history)
+      if (path === '/api/owner/sso') {
+        if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed. Use POST to exchange SSO tickets.' });
+        const body = await requestBody(req);
+        const ticket = body?.ticket;
+        if (!ticket || typeof ticket !== 'string') return send(res, 400, { error: 'Missing or invalid ticket' });
+        const record = consumeSsoTicket(db, ticket);
+        if (!record) return send(res, 401, { error: 'Invalid or expired SSO ticket' });
+        if (record.role !== 'SUPER_ADMIN') return send(res, 403, { error: 'Only SUPER_ADMIN is authorized for owner portal' });
+        const session = createSession(db, { userId: record.user_id, role: record.role, email: record.email });
+        recordAudit(db, 'owner.sso_redeemed', record.user_id, 'session', { role: record.role, email: record.email });
+        const secure = (options.secureCookie ?? process.env.JENAN_REQUIRE_HTTPS === '1') ? '; Secure' : '';
+        return send(res, 200, { ok: true, redirect: '/' }, {
+          'set-cookie': `jenan_owner=${session.token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=3600${secure}`,
+        });
+      }
+      if (path === '/api/bridge/owner/sso-ticket') {
+        if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed' });
+        if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
+        const auth = req.headers.authorization || '';
+        const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+        if (!safeEqual(token, portalKey)) return send(res, 401, { error: 'Unauthorized portal' });
+        const body = await requestBody(req);
+        const role = typeof body.role === 'string' ? body.role.trim().toUpperCase() : '';
+        if (role !== 'SUPER_ADMIN') {
+          return send(res, 403, { error: 'Only SUPER_ADMIN is authorized for owner portal SSO' });
+        }
+        const userId = typeof body.userId === 'string' && body.userId.trim() ? body.userId.trim() : 'owner';
+        const email = typeof body.email === 'string' && body.email.trim() ? body.email.trim() : 'owner@jenanpro.sa';
+        const ticketRes = issueSsoTicket(db, { userId, role, email, ttlMs: 60_000 });
+        return send(res, 201, {
+          ok: true,
+          ticket: ticketRes.ticket,
+          exchangePath: '/api/owner/sso',
+          expiresInSeconds: ticketRes.expiresInSeconds,
+        });
       }
       // Dedicated read-only owner portal. This endpoint is never authenticated by a browser
       // cookie or by a world credential. The caller must be the server-side JENAN PRO BFF.
@@ -183,7 +235,8 @@ export function createServer(options = {}) {
         return send(res, 200, reviewKnowledge(db, b.knowledgeId, 'independent-reviewer', b.decision));
       }
       if (!path.startsWith('/api/admin/')) return send(res, 404, { error: 'Route unavailable' });
-      if (!ownerRoute(req, res)) return;
+      if (!ownerRoute(req, res, db)) return;
+      if (req.method === 'GET' && path === '/api/admin/navigation') return send(res, 200, { businessAdminUrl });
       if (req.method === 'GET' && path === '/api/admin/overview') return send(res, 200, getOverview(db));
       if (req.method === 'GET' && path === '/api/admin/orders') return send(res, 200, listOrders(db));
       if (req.method === 'GET' && path === '/api/admin/knowledge') return send(res, 200, listKnowledge(db));

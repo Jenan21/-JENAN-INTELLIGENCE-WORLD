@@ -128,9 +128,13 @@ export function createWorldImmunity(db,{ownerUserId,now=()=>Date.now(),maxReques
       const s=state(db,world);
       if(s.mode==='QUARANTINED'||s.mode==='VERIFYING')throw new DomainError('Quarantined world cannot report health',403);
       if(successful){
-        // A circuit may only close after its half-open probe succeeds. Ordinary
-        // health signals never override isolation, or a still-open breaker.
+        // Ordinary health signals never override quarantine or an open breaker.
         if(s.mode==='CIRCUIT_OPEN')return {world,mode:'CIRCUIT_OPEN',ignored:true};
+        if(s.mode==='PROBING' && s.blocked_until_ms<now()){
+          run(db,"UPDATE immunity_worlds SET mode='CIRCUIT_OPEN',blocked_until_ms=?,updated_at=? WHERE world=?",now()+cooldownMs,iso(),world);
+          audit(db,world,'STALE_PROBE_REJECTED',actor.id);
+          return {world,mode:'CIRCUIT_OPEN',ignored:true};
+        }
         run(db,"UPDATE immunity_worlds SET mode='ACTIVE',failures=0,blocked_until_ms=0,limit_violations=0,updated_at=? WHERE world=?",iso(),world);
         audit(db,world,'HEALTHY',actor.id);
         return {world,mode:'ACTIVE'};

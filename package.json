@@ -13,6 +13,6 @@
     "test": "node --test tests/*.test.mjs",
     "verify:catalog": "node scripts/verify-catalog.mjs",
     "security:monitor-once": "node scripts/monitor-worlds.mjs",
-    "security:verify": "node --test tests/world-immunity.test.mjs tests/gateway-admission.test.mjs tests/health-monitor.test.mjs tests/immunity-store.test.mjs tests/immunity-http.test.mjs tests/verified-fallback.test.mjs tests/control-authority.test.mjs"
+    "security:verify": "node --test tests/world-immunity.test.mjs tests/gateway-admission.test.mjs tests/health-monitor.test.mjs tests/immunity-store.test.mjs tests/immunity-http.test.mjs tests/verified-fallback.test.mjs tests/control-authority.test.mjs tests/audit-checkpoint.test.mjs"
   }
 }

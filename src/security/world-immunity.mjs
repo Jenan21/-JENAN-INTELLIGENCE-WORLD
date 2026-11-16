@@ -40,7 +40,12 @@ export function ensureWorldImmunitySchema(db){
   if(!columns.has('reviewed_by'))db.exec('ALTER TABLE immunity_recovery ADD COLUMN reviewed_by TEXT');
   if(!columns.has('review_evidence'))db.exec('ALTER TABLE immunity_recovery ADD COLUMN review_evidence TEXT');
   if(!columns.has('reviewed_at'))db.exec('ALTER TABLE immunity_recovery ADD COLUMN reviewed_at TEXT');
-  if(!columns.has('first_probe_evidence'))db.exec('ALTER TABLE immunity_recovery ADD COLUMN first_probe_evidence TEXT');
+  if(!columns.has('first_probe_evidence')){
+    db.exec('ALTER TABLE immunity_recovery ADD COLUMN first_probe_evidence TEXT');
+    // Older recoveries cannot prove that their earlier probes were distinct.
+    // Discard their probe/reviewer attestations, but keep the staged key revoked.
+    db.exec('UPDATE immunity_recovery SET health_probes=0,reviewed_by=NULL,review_evidence=NULL,reviewed_at=NULL');
+  }
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_immunity_pending_key ON immunity_recovery(pending_key_digest) WHERE pending_key_digest IS NOT NULL");
   db.exec("CREATE TABLE IF NOT EXISTS immunity_audit (id TEXT PRIMARY KEY,world TEXT NOT NULL,event TEXT NOT NULL,actor_id TEXT NOT NULL,evidence_reference TEXT NOT NULL,created_at TEXT NOT NULL)");
   db.exec("CREATE INDEX IF NOT EXISTS idx_immunity_audit_world ON immunity_audit(world,created_at)");
@@ -191,6 +196,8 @@ export function createWorldImmunity(db,{ownerUserId,now=()=>Date.now(),maxReques
       }
       const evidence=row(db,'SELECT health_probes,first_probe_evidence FROM immunity_recovery WHERE world=?',world);
       if(!evidence)throw new DomainError('Recovery evidence missing',409);
+      if(evidence.health_probes>0&&!evidence.first_probe_evidence)
+        throw new DomainError('Recovery probe evidence invalid; restage required',409);
       if(evidence.health_probes>=2)throw new DomainError('Recovery probes already complete',409);
       if(evidence.health_probes===1 && evidence.first_probe_evidence===evidenceRef)
         throw new DomainError('Distinct probe evidence required',409);
@@ -207,7 +214,7 @@ export function createWorldImmunity(db,{ownerUserId,now=()=>Date.now(),maxReques
     return transact(db,()=>{
       if(state(db,world).mode!=='VERIFYING')throw new DomainError('World not verifying',409);
       const r=row(db,'SELECT * FROM immunity_recovery WHERE world=?',world);
-      if(!r||r.health_probes<2)throw new DomainError('Independent probes incomplete',409);
+      if(!r||r.health_probes<2||!r.first_probe_evidence)throw new DomainError('Independent probes incomplete',409);
       if(r.submitted_by===actor.id)throw new DomainError('Recovery author cannot independently attest',403);
       if(r.reviewed_by)throw new DomainError('Recovery already attested',409);
       run(db,'UPDATE immunity_recovery SET reviewed_by=?,review_evidence=?,reviewed_at=? WHERE world=?',
@@ -221,7 +228,7 @@ export function createWorldImmunity(db,{ownerUserId,now=()=>Date.now(),maxReques
     return transact(db,()=>{
       if(state(db,world).mode!=='VERIFYING')throw new DomainError('World not verifying',409);
       const r=row(db,'SELECT * FROM immunity_recovery WHERE world=?',world);
-      if(!r||r.health_probes<2||!r.clean_workload||!r.security_scan||!r.storage_integrity||!r.rotated_credentials)
+      if(!r||r.health_probes<2||!r.first_probe_evidence||!r.clean_workload||!r.security_scan||!r.storage_integrity||!r.rotated_credentials)
         throw new DomainError('Recovery evidence and probes incomplete',409);
       if(!r.reviewed_by||r.reviewed_by===actor.id||!r.review_evidence||!r.pending_key_digest)
         throw new DomainError('Independent security attestation required',403);

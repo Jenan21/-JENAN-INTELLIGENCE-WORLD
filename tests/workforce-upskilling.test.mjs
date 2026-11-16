@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {openStore,getOverview} from '../src/core.mjs';
+import {ensureDocumentCenterSchema,documentCenterSnapshot} from '../src/documents/center.mjs';
 import {
   TRAINING_PROGRAM,ensureWorkforceTrainingSchema,enrollExistingRobot,
   recordTrainingCapstone,reviewTrainingPilotEligibility,getWorkforceTrainingSnapshot,
@@ -11,7 +12,7 @@ const reviewer={id:'qa-reviewer',role:'ACADEMY_EVALUATOR'};
 const outsider={id:'normal-admin',role:'ADMIN'};
 const source=i=>({id:i,status:'ACTIVE',specialization:'general'});
 const trustedAdapter=async id=>source(id);
-function setup(){const db=openStore();ensureWorkforceTrainingSchema(db);return db;}
+function setup(){const db=openStore();ensureWorkforceTrainingSchema(db);ensureDocumentCenterSchema(db);return db;}
 test('37 slots are organized as seven teams of five and two reserved oversight roles',()=>{
   assert.equal(TRAINING_PROGRAM.teams.length,7);
   assert.equal(TRAINING_PROGRAM.teams.reduce((sum,t)=>sum+t.seats,0),35);
@@ -42,6 +43,7 @@ test('enrollment needs verified source roster and never creates model calls or e
     await assert.rejects(enrollExistingRobot(db,{sourceRobotId:'bot-6',teamId:'TEAM-01'},owner,
       {lookupSourceRobot:trustedAdapter}),/team is full/);
     assert.equal(getWorkforceTrainingSnapshot(db,owner).groups[0].assigned,5);
+    assert.equal(documentCenterSnapshot(db,owner).totalDocuments,5);
     assert.deepEqual(getOverview(db),before);
   }finally{db.close();}
 });
@@ -66,6 +68,7 @@ test('professional training needs all three independently reviewed capstones and
     }
     assert.throws(()=>reviewTrainingPilotEligibility(db,enrolled.id,owner),/three specialist capstones/);
     assert.equal(getWorkforceTrainingSnapshot(db,owner).groups[0].pilotEligible,0);
+    assert.equal(documentCenterSnapshot(db,owner).totalDocuments,4);
   }finally{db.close();}
 });
 test('high-quality evidence can grant only non-executable pilot eligibility',async()=>{
@@ -89,5 +92,6 @@ test('high-quality evidence can grant only non-executable pilot eligibility',asy
     assert.equal(result.modelCallsAuthorized,false);
     assert.equal(result.robotActivated,false);
     assert.equal(getWorkforceTrainingSnapshot(db,owner).groups[1].pilotEligible,1);
+    assert.equal(documentCenterSnapshot(db,owner).totalDocuments,5);
   }finally{db.close();}
 });

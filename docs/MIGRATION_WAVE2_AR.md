@@ -41,6 +41,13 @@ db.close();
 
 لا تُعد هذه التهيئة ترحيلًا لبيانات الإنتاج. يجب استخدام ملف SQLite خاص مستدام، وجدولة نسخ احتياطية مشفرة، ومراجعة عمليات ترقية المخطط قبل الاستخدام الإنتاجي.
 
+## إضافة حزمة المناهج والمختبرات والمهارات
+
+- `src/academy/curriculum.mjs`: نقل سجلات الدورات والدروس والمحتوى والمختبرات وأدلة المراجعة وجوازات المهارات وتبعياتها، مع منع الدورة الدائرية في المهارات واشتراط مراجعة بشرية مستقلة للدليل.
+- `tests/academy-curriculum.test.mjs`: اختبارات حالة الدروس وأدلة المختبر وحماية المتطلبات المسبقة.
+- أُدرجت جداول المنهج في `src/factory/index.mjs`، **لكن لا تعني التهيئة أن الدورة أو المختبر تعمل آليًا**. لا يتصل الكود بمزوّد ذكاء اصطناعي ولا يستهلك أي حصة.
+- **قيد مهم:** اختبارات الجداول ومسار الدورة ما زالت تحتاج تشغيلًا فعليًا. تدقيق ملفات المصدر وفحص صياغتها لا يعادلان ذلك.
+
 ## نقطة التشغيل الداخلية
 
 للاستخدام اللاحق داخل خادم خاص وآمن يوجد `src/factory/index.mjs`:
@@ -66,7 +73,7 @@ node --test tests/migrated-core.test.mjs tests/certification-policy.test.mjs
 node --test tests/central-migration.test.mjs tests/factory-production.test.mjs
 node --test tests/model-routing.test.mjs tests/academy-queue.test.mjs
 node --test tests/academy-exam-config.test.mjs tests/certificate-expiry.test.mjs
-node --test tests/factory-init.test.mjs
+node --test tests/factory-init.test.mjs tests/academy-curriculum.test.mjs
 npm test
 npm run verify:catalog
 ```

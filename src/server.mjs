@@ -137,6 +137,10 @@ export function createServer(options = {}) {
   // Local legacy tests remain isolated until they explicitly enable it.
   const enforceImmunity = options.enforceImmunity === true ||
     process.env.JENAN_WORLD_IMMUNITY_ENFORCE === '1' || process.env.NODE_ENV === 'production';
+  // Owner browser login and legacy SSO ticket issuance were prototype-only.
+  // In production, the authenticated Business BFF may read the owner overview
+  // but cannot mint a separate owner browser session with the portal bearer.
+  const disableLegacyOwnerAuth = options.disableLegacyOwnerAuth === true || process.env.NODE_ENV === 'production';
   let worldGateway = null;
   let immunity = null;
   let securityDb = db;
@@ -201,6 +205,7 @@ export function createServer(options = {}) {
         }); res.end(html); return;
       }
       if (req.method === 'POST' && path === '/api/login') {
+        if (disableLegacyOwnerAuth) return send(res, 404, { error: 'Route unavailable' });
         if (!originAllowed(req)) return send(res, 403, { error: 'Same-origin request required' });
         const body = await requestBody(req);
         if (!safeEqual(body.secret, ownerSecret)) return send(res, 401, { error: 'Invalid credentials' });
@@ -216,6 +221,7 @@ export function createServer(options = {}) {
       }
       // Secure SSO Exchange (POST ONLY - tickets NEVER appear in URLs or browser history)
       if (path === '/api/owner/sso') {
+        if (disableLegacyOwnerAuth) return send(res, 404, { error: 'Route unavailable' });
         if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed. Use POST to exchange SSO tickets.' });
         const body = await requestBody(req);
         const ticket = body?.ticket;
@@ -231,6 +237,7 @@ export function createServer(options = {}) {
         });
       }
       if (path === '/api/bridge/owner/sso-ticket') {
+        if (disableLegacyOwnerAuth) return send(res, 404, { error: 'Route unavailable' });
         if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed' });
         if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
         const auth = req.headers.authorization || '';
@@ -327,6 +334,7 @@ export function createServer(options = {}) {
         return send(res, 200, reviewKnowledge(db, b.knowledgeId, 'independent-reviewer', b.decision));
       }
       if (!path.startsWith('/api/admin/')) return send(res, 404, { error: 'Route unavailable' });
+      if (disableLegacyOwnerAuth) return send(res, 404, { error: 'Route unavailable' });
       if (!ownerRoute(req, res, db)) return;
       if (req.method === 'GET' && path === '/api/admin/navigation') return send(res, 200, { businessAdminUrl });
       if (req.method === 'GET' && path === '/api/admin/overview') return send(res, 200, getOverview(db));

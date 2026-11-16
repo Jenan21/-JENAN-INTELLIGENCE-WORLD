@@ -40,6 +40,7 @@ export function ensureWorldImmunitySchema(db){
   if(!columns.has('reviewed_by'))db.exec('ALTER TABLE immunity_recovery ADD COLUMN reviewed_by TEXT');
   if(!columns.has('review_evidence'))db.exec('ALTER TABLE immunity_recovery ADD COLUMN review_evidence TEXT');
   if(!columns.has('reviewed_at'))db.exec('ALTER TABLE immunity_recovery ADD COLUMN reviewed_at TEXT');
+  if(!columns.has('first_probe_evidence'))db.exec('ALTER TABLE immunity_recovery ADD COLUMN first_probe_evidence TEXT');
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_immunity_pending_key ON immunity_recovery(pending_key_digest) WHERE pending_key_digest IS NOT NULL");
   db.exec("CREATE TABLE IF NOT EXISTS immunity_audit (id TEXT PRIMARY KEY,world TEXT NOT NULL,event TEXT NOT NULL,actor_id TEXT NOT NULL,evidence_reference TEXT NOT NULL,created_at TEXT NOT NULL)");
   db.exec("CREATE INDEX IF NOT EXISTS idx_immunity_audit_world ON immunity_audit(world,created_at)");
@@ -135,7 +136,9 @@ export function createWorldImmunity(db,{ownerUserId,now=()=>Date.now(),maxReques
           audit(db,world,'STALE_PROBE_REJECTED',actor.id);
           return {world,mode:'CIRCUIT_OPEN',ignored:true};
         }
-        run(db,"UPDATE immunity_worlds SET mode='ACTIVE',failures=0,blocked_until_ms=0,limit_violations=0,updated_at=? WHERE world=?",iso(),world);
+        // Readiness success must not clear security-rate evidence in this window.
+        // Only a new rate window or a formally approved recovery may reset it.
+        run(db,"UPDATE immunity_worlds SET mode='ACTIVE',failures=0,blocked_until_ms=0,updated_at=? WHERE world=?",iso(),world);
         audit(db,world,'HEALTHY',actor.id);
         return {world,mode:'ACTIVE'};
       }
@@ -186,8 +189,13 @@ export function createWorldImmunity(db,{ownerUserId,now=()=>Date.now(),maxReques
         audit(db,world,'RECOVERY_PROBE_FAILED',actor.id,evidenceRef);
         return {world,mode:'QUARANTINED',healthyProbes:0};
       }
-      run(db,'UPDATE immunity_recovery SET health_probes=MIN(health_probes+1,2) WHERE world=?',world);
-      const probes=row(db,'SELECT health_probes FROM immunity_recovery WHERE world=?',world).health_probes;
+      const evidence=row(db,'SELECT health_probes,first_probe_evidence FROM immunity_recovery WHERE world=?',world);
+      if(!evidence)throw new DomainError('Recovery evidence missing',409);
+      if(evidence.health_probes>=2)throw new DomainError('Recovery probes already complete',409);
+      if(evidence.health_probes===1 && evidence.first_probe_evidence===evidenceRef)
+        throw new DomainError('Distinct probe evidence required',409);
+      run(db,'UPDATE immunity_recovery SET health_probes=health_probes+1,first_probe_evidence=COALESCE(first_probe_evidence,?) WHERE world=?',evidenceRef,world);
+      const probes=evidence.health_probes+1;
       audit(db,world,'RECOVERY_PROBE_PASSED',actor.id,evidenceRef);
       return {world,mode:'VERIFYING',healthyProbes:probes};
     });

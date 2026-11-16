@@ -9,6 +9,8 @@ import {
   proposeExperiment, listExperiments, listAudit, recordAudit,
   issueSsoTicket, consumeSsoTicket, createSession, validateSession, revokeSession,
 } from './core.mjs';
+import { initializePrivateFactoryStore } from './factory/index.mjs';
+import { stageAuthenticatedRobotOrder } from './factory/bridge-intake.mjs';
 
 const MAX_BODY = 120_000;
 const BASE = new URL('../public/index.html', import.meta.url);
@@ -125,6 +127,8 @@ export function createServer(options = {}) {
   }
   const businessAdminUrl = businessAdminLink(options.businessAdminUrl ?? process.env.JENAN_BUSINESS_ADMIN_URL);
   const db = options.db ?? openStore(options.dbPath ?? process.env.JENAN_DB_PATH ?? './data/jenan-intelligence.sqlite');
+  // Private schema only; no workers, model calls, manufacturing or billing.
+  initializePrivateFactoryStore(db);
   const html = readFileSync(BASE);
   const server = http.createServer(async (req, res) => {
     try {
@@ -221,7 +225,11 @@ export function createServer(options = {}) {
         if (matches.length !== 1) return send(res, 401, { error: 'Unauthorized world' });
         const [world] = matches[0];
         if (req.method === 'POST' && path === '/api/bridge/orders') {
-          const result = createOrder(db, world, await requestBody(req));
+          const payload = await requestBody(req);
+          const result = createOrder(db, world, payload);
+          // The world identity is verified above via its bearer token, not caller-supplied JSON.
+          // A duplicate request safely resumes staging after any interrupted handoff.
+          if (result.order.kind === 'ROBOT') stageAuthenticatedRobotOrder(db, result.order.id, world);
           return send(res, result.created ? 201 : 200, result);
         }
         if (req.method === 'GET' && path === '/api/bridge/results') return send(res, 200, { results: listResults(db, world) });

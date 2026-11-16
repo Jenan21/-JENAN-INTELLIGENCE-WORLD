@@ -62,3 +62,20 @@ test('fallback requires an Ed25519 public verification key and canonical signatu
   assert.throws(()=>verifyReadOnlyFallback({assertActive,snapshot,principal,service:'results',at:time,publicKey:rsa}),/Verified fallback unavailable/);
   assert.throws(()=>verifyReadOnlyFallback({assertActive,snapshot:{...snapshot,signature:snapshot.signature+' '},principal,service:'results',at:time,publicKey}),/Verified fallback unavailable/);
 });
+
+test('signed fallback does not accept prototype-poisoning content and freezes all trusted nested values',()=>{
+  const snapshot=sample();
+  const payloadJson='{"summary":"approved","nested":{"scores":[1,2,{"ok":true}]}}';
+  const good={...snapshot,payloadJson,
+    sha256:createHash('sha256').update(payloadJson).digest('hex')};
+  good.signature=sign(null,Buffer.from(fallbackSigningMessage(good)),privateKey).toString('base64');
+  const verified=verifyReadOnlyFallback({assertActive,snapshot:good,principal,service:'results',at:time,publicKey});
+  assert.equal(Object.isFrozen(verified.payload),true);
+  assert.equal(Object.isFrozen(verified.payload.nested),true);
+  assert.equal(Object.isFrozen(verified.payload.nested.scores),true);
+  assert.equal(Object.isFrozen(verified.payload.nested.scores[2]),true);
+  const poisonJson='{"__proto__":{"admin":true},"ok":true}';
+  const poison={...snapshot,payloadJson:poisonJson,sha256:createHash('sha256').update(poisonJson).digest('hex')};
+  poison.signature=sign(null,Buffer.from(fallbackSigningMessage(poison)),privateKey).toString('base64');
+  assert.throws(()=>verifyReadOnlyFallback({assertActive,snapshot:poison,principal,service:'results',at:time,publicKey}),/Verified fallback unavailable/);
+});

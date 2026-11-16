@@ -15,7 +15,7 @@ import { ensureRobotGovernanceSchema } from './governance.mjs';
 import { ensureDocumentCenterSchema } from '../documents/center.mjs';
 import { ensureWorldImmunitySchema } from '../security/world-immunity.mjs';
 
-export function initializePrivateFactoryStore(db) {
+export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensureAcademySchema(db);
   ensureAcademyCurriculumSchema(db);
   ensureAcademyQueueSchema(db);
@@ -27,11 +27,11 @@ export function initializePrivateFactoryStore(db) {
   ensureRobotGovernanceSchema(db);
   ensureDocumentCenterSchema(db);
   // Schema only: no security monitor, HTTP server, model, or worker is launched.
-  ensureWorldImmunitySchema(db);
+  ensureWorldImmunitySchema(securityDb);
   return Object.freeze({ initialized: true, serverStarted: false, robotsActivated: 0,
     externalModelCalls: 0, automaticTasks: false });
 }
-export function privateFactorySnapshot(db) {
+export function privateFactorySnapshot(db,{securityDb=db}={}) {
   const count = table => db.prepare('SELECT COUNT(*) AS n FROM '+table).get().n;
   // Only names fixed in this module may be queried; never accept a table name from HTTP input.
   return Object.freeze({
@@ -53,8 +53,8 @@ export function privateFactorySnapshot(db) {
     governanceAssignments: count('robot_governance_roster'),
     documentCenterRecords: count('doc_center_records'),
     informationCenterInbox: count('central_information_intake'),
-    protectedWorlds: count('immunity_worlds'),
-    quarantinedWorlds: db.prepare("SELECT COUNT(*) AS n FROM immunity_worlds WHERE mode IN ('QUARANTINED','VERIFYING')").get().n,
+    protectedWorlds: securityDb.prepare('SELECT COUNT(*) AS n FROM immunity_worlds').get().n,
+    quarantinedWorlds: securityDb.prepare("SELECT COUNT(*) AS n FROM immunity_worlds WHERE mode IN ('QUARANTINED','VERIFYING')").get().n,
     executableRobotsProducedByThisFactory: 0,
     automaticTasksStarted: 0,
     externalModelCalls: 0,

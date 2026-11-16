@@ -2,7 +2,7 @@ import http from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import {resolve} from 'node:path';
+import {resolve,isAbsolute} from 'node:path';
 import {
   DomainError, openStore, createOrder, routeSales, manufacturingReady,
   addInventory, submitTaskResult, approveDelivery, listOrders, listResults,
@@ -142,7 +142,8 @@ export function createServer(options = {}) {
   if (enforceImmunity) {
     const production = process.env.NODE_ENV === 'production';
     const separatePath = options.immunityDbPath ?? process.env.JENAN_IMMUNITY_DB_PATH;
-    if (production && (!separatePath || resolve(separatePath) === resolve(factoryPath)))
+    if (production && (!separatePath || !isAbsolute(separatePath) || separatePath === ':memory:' ||
+        resolve(separatePath) === resolve(factoryPath)))
       throw new Error('Production requires a separate, non-overlapping immunity database path');
     if (options.immunityDb) securityDb = options.immunityDb;
     else if (separatePath) securityDb = openImmunityStore(separatePath, {production});

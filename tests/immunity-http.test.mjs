@@ -6,11 +6,11 @@ import {createWorldImmunity} from '../src/security/world-immunity.mjs';
 const B='b'.repeat(64),M='m'.repeat(64),P='p'.repeat(64),O='o'.repeat(64),R='r'.repeat(64);
 const policies={business:{operations:['orders:create','orders:read','results:read']},
   market:{operations:['orders:create','orders:read','results:read']}};
-const testServer=async fn=>{
+const testServer=async (fn,overrides={})=>{
   const db=openStore();
   const server=createServer({db,ownerSecret:O,reviewerSecret:R,portalSecret:P,
     ownerUserId:'owner-uid',enforceImmunity:true,
-    worldPermissions:policies,worldTokensJSON:JSON.stringify({business:B,market:M})}).server;
+    worldPermissions:policies,worldTokensJSON:JSON.stringify({business:B,market:M}),...overrides}).server;
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const base='http://127.0.0.1:'+server.address().port;
   const get=(token,path='/api/bridge/orders')=>fetch(base+path,{
@@ -67,4 +67,23 @@ test('production gateway refuses missing authorization policy without falling ba
       worldTokensJSON:JSON.stringify({business:B})}),
     /Trusted per-world permissions configuration is required/);
   }finally{db.close();}
+});
+
+test('production-style private gateway refuses prototype login/SSO/admin mutation routes',async()=>{
+  await testServer(async({base})=>{
+    const check=async(path,method='POST',body={})=>{
+      const response=await fetch(base+path,{method,headers:{
+        'authorization':'Bearer '+P,'origin':base,'content-type':'application/json'
+      },...(method!=='GET'?{body:JSON.stringify(body)}:{})});
+      assert.equal(response.status,404,path);
+      const data=await response.json();assert.equal(data.error,'Route unavailable');
+    };
+    await check('/api/login','POST',{secret:O});
+    await check('/api/owner/sso','POST',{ticket:'x'});
+    await check('/api/bridge/owner/sso-ticket','POST',{role:'SUPER_ADMIN'});
+    await check('/api/admin/overview','GET');
+    // The separate read-only owner portal remains available via BFF.
+    const portal=await fetch(base+'/api/bridge/owner/overview',{headers:{authorization:'Bearer '+P}});
+    assert.equal(portal.status,200);
+  },{disableLegacyOwnerAuth:true});
 });

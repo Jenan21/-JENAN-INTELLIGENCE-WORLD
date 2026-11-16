@@ -88,7 +88,7 @@ export function createWorldImmunity(db,{ownerUserId,authority=null,requireVerifi
   if(typeof ownerUserId!=='string'||!ownerUserId.trim())throw new Error('Owner identity must be configured; fail closed');
   for(const x of [maxRequests,windowMs,tripFailures,cooldownMs,tripRateViolations])
     if(!Number.isSafeInteger(x)||x<1)throw new Error('Invalid immunity policy');
-  if(requireVerifiedActors&&(!authority||typeof authority.verify!=='function'))
+  if((requireVerifiedActors||process.env.NODE_ENV==='production')&&(!authority||typeof authority.verify!=='function'))
     throw new Error('Authenticated security control-plane authority is required');
   const owner=actor=>actorId(actor,'SUPER_ADMIN',ownerUserId,authority);
   const monitor=actor=>actorId(actor,'SECURITY_MONITOR',ownerUserId,authority);

@@ -84,17 +84,20 @@ export function createWorldImmunity(db,{ownerUserId,now=()=>Date.now(),maxReques
         audit(db,cred.world,'PROBE_EXPIRED','AUTOMATED_SECURITY_GATE');
         return {deny:503,reason:'Probe expired; circuit reopened'};
       }
-      const start=t-s.window_ms>=windowMs?t:s.window_ms;
-      const count=start===t?0:s.requests;
+      const newWindow=t-s.window_ms>=windowMs;
+      const start=newWindow?t:s.window_ms;
+      const count=newWindow?0:s.requests;
       if(count>=maxRequests){
-        const violations=s.limit_violations+1;
+        // Do not aggregate unrelated rate violations across arbitrary days.
+        const violations=(newWindow?0:s.limit_violations)+1;
         if(violations>=tripRateViolations){
           isolate(db,cred.world,'REPEATED_ANOMALY','AUTOMATED_SECURITY_GATE','Repeated authenticated rate limit excess');
-        }else run(db,'UPDATE immunity_worlds SET limit_violations=? WHERE world=?',violations,cred.world);
+        }else run(db,'UPDATE immunity_worlds SET window_ms=?,requests=?,limit_violations=? WHERE world=?',
+          start,count,violations,cred.world);
         return {deny:429,reason:'World rate limited'};
       }
-      run(db,'UPDATE immunity_worlds SET window_ms=?,requests=?,updated_at=? WHERE world=?',
-        start,count+1,iso(),cred.world);
+      run(db,'UPDATE immunity_worlds SET window_ms=?,requests=?,limit_violations=?,updated_at=? WHERE world=?',
+        start,count+1,newWindow?0:s.limit_violations,iso(),cred.world);
       return {world:cred.world,epoch:s.epoch,mode:s.mode==='CIRCUIT_OPEN'?'PROBING':s.mode};
     });
     if(decision.deny)throw new DomainError(decision.reason,decision.deny);

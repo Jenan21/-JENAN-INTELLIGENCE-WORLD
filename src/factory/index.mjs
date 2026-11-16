@@ -4,6 +4,7 @@
  * or external providers are registered by importing this module.
  */
 import { ensureAcademySchema } from '../academy/registry.mjs';
+import { ensureAcademyCurriculumSchema } from '../academy/curriculum.mjs';
 import { ensureAcademyQueueSchema } from '../academy/queue.mjs';
 import { ensureCentralKnowledgeSchema } from '../knowledge/registry.mjs';
 import { ensureFactorySchema } from './production-service.mjs';
@@ -11,6 +12,7 @@ import { ensureModelRoutingSchema } from '../models/routing.mjs';
 
 export function initializePrivateFactoryStore(db) {
   ensureAcademySchema(db);
+  ensureAcademyCurriculumSchema(db);
   ensureAcademyQueueSchema(db);
   ensureCentralKnowledgeSchema(db);
   ensureFactorySchema(db);
@@ -23,6 +25,10 @@ export function privateFactorySnapshot(db) {
   // Only names fixed in this module may be queried; never accept a table name from HTTP input.
   return Object.freeze({
     academyPrograms: count('academy_programs'),
+    academyCourses: count('academy_courses'),
+    academyLessons: count('academy_lessons'),
+    academyLabs: count('academy_labs'),
+    academySkills: count('academy_skills'),
     academyCandidates: count('academy_profiles'),
     certifiedCandidates: db.prepare(`SELECT COUNT(*) AS n FROM academy_profiles p JOIN academy_certifications c
       ON c.profile_id=p.id WHERE p.status='CERTIFIED' AND c.status='CERTIFIED' AND c.expires_at>?`).get(new Date().toISOString()).n,

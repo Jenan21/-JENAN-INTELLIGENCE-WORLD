@@ -270,10 +270,18 @@ export function createServer(options = {}) {
           ({ id, world, kind, title, state, createdAt }));
         const recentExperiments = listExperiments(db).slice(0, 12).map(({ id, state, goal, created_at: createdAt }) =>
           ({ id, state, goal, createdAt }));
+        const immuneSummary = worldGateway ? {
+          enforcement:'ON',
+          active: securityDb.prepare("SELECT COUNT(*) AS n FROM immunity_worlds WHERE mode='ACTIVE'").get().n,
+          circuitOpen: securityDb.prepare("SELECT COUNT(*) AS n FROM immunity_worlds WHERE mode IN ('CIRCUIT_OPEN','PROBING')").get().n,
+          quarantined: securityDb.prepare("SELECT COUNT(*) AS n FROM immunity_worlds WHERE mode='QUARANTINED'").get().n,
+          verifying: securityDb.prepare("SELECT COUNT(*) AS n FROM immunity_worlds WHERE mode='VERIFYING'").get().n,
+        } : { enforcement:'OFF' };
         return send(res, 200, {
           name: 'JENAN INTELLIGENCE WORLD', version: '0.2.0-bridge',
           source: 'private-local-engine', observedAt: new Date().toISOString(),
           overview: getOverview(db), recentOrders, recentExperiments,
+          immunity: immuneSummary,
           components: [
             { key: 'bridge', label: 'جسر الطلبات والعوالم', status: 'PROTOTYPE' },
             { key: 'sales', label: 'المبيعات والتوريد', status: 'PROTOTYPE' },

@@ -118,3 +118,17 @@ test('failed recovery probe quarantines again and does not activate staged crede
     assert.equal(gate.authorize(B).world,'software');
   }finally{db.close();}
 });
+
+test('rate anomaly counters reset on a new interval, reducing false quarantine across unrelated windows',()=>{
+  const {db,gate,setTime}=fixture({maxRequests:1});
+  try{
+    gate.authorize(A);
+    assert.throws(()=>gate.authorize(A),/rate limited/);
+    assert.equal(gate.inspect('business',OWNER).mode,'ACTIVE');
+    setTime(2100);
+    assert.equal(gate.authorize(A).world,'business');
+    assert.throws(()=>gate.authorize(A),/rate limited/);
+    assert.equal(gate.inspect('business',OWNER).mode,'ACTIVE');
+    assert.equal(gate.authorize(B).world,'software');
+  }finally{db.close();}
+});

@@ -47,3 +47,17 @@ test('quarantined world is rejected while healthy world remains admitted',()=>{
     assert.equal(call(api,'Bearer '+tokenSoftware).world,'software');
   }finally{db.close();}
 });
+
+test('previously admitted world request is fenced out immediately after quarantine',()=>{
+  const {db,api,immunity}=make();
+  try{
+    const active=call(api,'Bearer '+tokenBusiness,'POST','/api/bridge/orders');
+    assert.equal(api.assertActive(active),true);
+    assert.throws(()=>api.assertActive({...active}),/Unrecognized world principal/);
+    immunity.quarantine('business','CREDENTIAL_LEAK','gateway-incident-1',
+      {id:'security-daemon',role:'SECURITY_MONITOR'});
+    assert.throws(()=>api.assertActive(active),/World permission revoked/);
+    const other=call(api,'Bearer '+tokenSoftware);
+    assert.equal(api.assertActive(other),true);
+  }finally{db.close();}
+});

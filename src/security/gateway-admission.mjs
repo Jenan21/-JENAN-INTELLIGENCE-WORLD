@@ -29,7 +29,8 @@ function extractBearer(value){
   return value.slice(7);
 }
 export function createWorldGatewayAdmission(immunity,{worldPermissions,maxBodyBytes=120_000}={}){
-  if(!immunity||typeof immunity.authorize!=='function'||!worldPermissions||
+  if(!immunity||typeof immunity.authorize!=='function'||
+      typeof immunity.assertWorldEpoch!=='function'||!worldPermissions||
       typeof worldPermissions!=='object'||Array.isArray(worldPermissions)||
       !Number.isSafeInteger(maxBodyBytes)||maxBodyBytes<1||maxBodyBytes>2_000_000)
     throw new Error('Invalid gateway configuration');
@@ -38,7 +39,14 @@ export function createWorldGatewayAdmission(immunity,{worldPermissions,maxBodyBy
     return [world,allowedEntry(config)];
   }));
   if(!policies.size)throw new Error('No world permissions configured');
+  const admittedPrincipals=new WeakSet();
   return Object.freeze({
+    assertActive(principal){
+      if(!principal||typeof principal!=='object'||!admittedPrincipals.has(principal))
+        throw new DomainError('Unrecognized world principal',403);
+      immunity.assertWorldEpoch(principal.world,principal.credentialEpoch);
+      return true;
+    },
     /**
      * HTTP adapter must call before reading a request body or calling any
      * service. The returned world, rather than caller-controlled JSON, scopes DB.
@@ -53,7 +61,9 @@ export function createWorldGatewayAdmission(immunity,{worldPermissions,maxBodyBy
       const principal=immunity.authorize(token);
       if(!policies.get(principal.world)?.has(permission))
         throw new DomainError('World scope denied',403);
-      return Object.freeze({world:principal.world,credentialEpoch:principal.epoch,permission});
+      const admission=Object.freeze({world:principal.world,credentialEpoch:principal.epoch,permission});
+      admittedPrincipals.add(admission);
+      return admission;
     },
   });
 }

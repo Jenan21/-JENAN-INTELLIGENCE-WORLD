@@ -1,0 +1,188 @@
+/*
+ * JENAN PRO / WORLD IMMUNITY — PRIVATE SERVER MODULE
+ * Stateful containment and revocation for separately authenticated worlds.
+ * No web routes, model calls, workers, network requests or automatic deployment.
+ * Legal rights notices should be applied only after rights review.
+ */
+import {createHash,randomUUID} from 'node:crypto';
+import {DomainError} from '../core.mjs';
+
+const hash=x=>createHash('sha256').update(x,'utf8').digest('hex');
+const iso=()=>new Date().toISOString();
+const row=(db,q,...p)=>db.prepare(q).get(...p);
+const run=(db,q,...p)=>db.prepare(q).run(...p);
+const transact=(db,fn)=>{db.exec('BEGIN IMMEDIATE');try{const r=fn();db.exec('COMMIT');return r;}catch(e){db.exec('ROLLBACK');throw e;}};
+const WORLD=/^[a-z][a-z0-9_-]{1,69}$/;
+const REASONS=new Set(['SUSPECTED_COMPROMISE','CREDENTIAL_LEAK','DATA_EXFILTRATION','POLICY_VIOLATION','OWNER_ISOLATION','REPEATED_ANOMALY']);
+function worldId(id){if(typeof id!=='string'||!WORLD.test(id))throw new DomainError('Invalid world',400);return id;}
+function key(token){if(typeof token!=='string'||token.length<48||token.length>512||!/^[\x21-\x7e]+$/.test(token))throw new DomainError('Invalid credential',400);return hash(token);}
+function actorId(actor,role,ownerId){
+  if(!actor||actor.role!==role||typeof actor.id!=='string'||!actor.id.trim()||(role==='SUPER_ADMIN'&&actor.id!==ownerId))
+    throw new DomainError('Trusted security authority required',403);
+  return actor.id;
+}
+function state(db,world){
+  const s=row(db,'SELECT * FROM immunity_worlds WHERE world=?',world);
+  if(!s)throw new DomainError('World unavailable',503);
+  return s;
+}
+function audit(db,world,action,actor,ref=''){
+  run(db,'INSERT INTO immunity_audit(id,world,event,actor_id,evidence_reference,created_at) VALUES(?,?,?,?,?,?)',
+    randomUUID(),world,action,actor,ref,iso());
+}
+export function ensureWorldImmunitySchema(db){
+  db.exec("CREATE TABLE IF NOT EXISTS immunity_worlds (world TEXT PRIMARY KEY,mode TEXT NOT NULL CHECK(mode IN ('ACTIVE','CIRCUIT_OPEN','PROBING','QUARANTINED','VERIFYING')),epoch INTEGER NOT NULL DEFAULT 1,window_ms INTEGER NOT NULL DEFAULT 0,requests INTEGER NOT NULL DEFAULT 0,limit_violations INTEGER NOT NULL DEFAULT 0,failures INTEGER NOT NULL DEFAULT 0,blocked_until_ms INTEGER NOT NULL DEFAULT 0,reason TEXT,updated_at TEXT NOT NULL)");
+  db.exec("CREATE TABLE IF NOT EXISTS immunity_credentials (world TEXT PRIMARY KEY,key_digest TEXT NOT NULL UNIQUE,revoked INTEGER NOT NULL DEFAULT 0 CHECK(revoked IN (0,1)),epoch INTEGER NOT NULL,FOREIGN KEY(world) REFERENCES immunity_worlds(world))");
+  db.exec("CREATE TABLE IF NOT EXISTS immunity_recovery (world TEXT PRIMARY KEY,evidence_ref TEXT NOT NULL,submitted_by TEXT NOT NULL,clean_workload INTEGER NOT NULL,security_scan INTEGER NOT NULL,storage_integrity INTEGER NOT NULL,rotated_credentials INTEGER NOT NULL,health_probes INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL,FOREIGN KEY(world) REFERENCES immunity_worlds(world))");
+  db.exec("CREATE TABLE IF NOT EXISTS immunity_audit (id TEXT PRIMARY KEY,world TEXT NOT NULL,event TEXT NOT NULL,actor_id TEXT NOT NULL,evidence_reference TEXT NOT NULL,created_at TEXT NOT NULL)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_immunity_audit_world ON immunity_audit(world,created_at)");
+}
+export function createWorldImmunity(db,{ownerUserId,now=()=>Date.now(),maxRequests=90,windowMs=60000,tripFailures=4,cooldownMs=20000,tripRateViolations=3}={}){
+  if(typeof ownerUserId!=='string'||!ownerUserId.trim())throw new Error('Owner identity must be configured; fail closed');
+  for(const x of [maxRequests,windowMs,tripFailures,cooldownMs,tripRateViolations])
+    if(!Number.isSafeInteger(x)||x<1)throw new Error('Invalid immunity policy');
+  const owner=actor=>actorId(actor,'SUPER_ADMIN',ownerUserId);
+  const monitor=actor=>actorId(actor,'SECURITY_MONITOR',ownerUserId);
+  function enrollWorld(world,token,actor){
+    world=worldId(world);owner(actor);const digest=key(token);
+    return transact(db,()=>{
+      if(row(db,'SELECT 1 FROM immunity_worlds WHERE world=?',world))throw new DomainError('World already enrolled',409);
+      run(db,"INSERT INTO immunity_worlds(world,mode,updated_at) VALUES(?,'ACTIVE',?)",world,iso());
+      run(db,'INSERT INTO immunity_credentials(world,key_digest,epoch) VALUES(?,?,1)',world,digest);
+      audit(db,world,'WORLD_ENROLLED',actor.id);
+      return {world,mode:'ACTIVE',epoch:1};
+    });
+  }
+  /** Trusted server: verify the raw world bearer and enforce state + quotas in one SQLite write lock. */
+  function authorize(token){
+    const digest=key(token);
+    return transact(db,()=>{
+      const cred=row(db,'SELECT world,revoked,epoch FROM immunity_credentials WHERE key_digest=?',digest);
+      if(!cred||cred.revoked)throw new DomainError('Unauthorized world',401);
+      const s=state(db,cred.world);
+      if(s.epoch!==cred.epoch)throw new DomainError('Revoked credential generation',401);
+      if(s.mode==='QUARANTINED'||s.mode==='VERIFYING')throw new DomainError('World quarantined',403);
+      const t=now();
+      if(s.mode==='CIRCUIT_OPEN'){
+        if(s.blocked_until_ms>t)throw new DomainError('World temporarily unavailable',503);
+        // One temporary half-open probe, serialized by BEGIN IMMEDIATE.
+        run(db,"UPDATE immunity_worlds SET mode='PROBING',blocked_until_ms=? WHERE world=?",t+cooldownMs,cred.world);
+      }else if(s.mode==='PROBING'){
+        if(s.blocked_until_ms>t)throw new DomainError('World already probing',503);
+        run(db,"UPDATE immunity_worlds SET mode='CIRCUIT_OPEN',blocked_until_ms=? WHERE world=?",t+cooldownMs,cred.world);
+        throw new DomainError('Probe expired; circuit reopened',503);
+      }
+      const start=t-s.window_ms>=windowMs?t:s.window_ms;
+      const count=start===t?0:s.requests;
+      if(count>=maxRequests){
+        const violations=s.limit_violations+1;
+        if(violations>=tripRateViolations){
+          isolate(db,cred.world,'REPEATED_ANOMALY','AUTOMATED_SECURITY_GATE','Repeated authenticated rate limit excess');
+        }else run(db,'UPDATE immunity_worlds SET limit_violations=? WHERE world=?',violations,cred.world);
+        throw new DomainError('World rate limited',429);
+      }
+      run(db,'UPDATE immunity_worlds SET window_ms=?,requests=?,updated_at=? WHERE world=?',
+        start,count+1,iso(),cred.world);
+      return {world:cred.world,epoch:s.epoch,mode:s.mode==='CIRCUIT_OPEN'?'PROBING':s.mode};
+    });
+  }
+  function isolate(db,world,reason,who,ref){
+    const s=state(db,world);
+    if(s.mode==='QUARANTINED'||s.mode==='VERIFYING')return {world,mode:s.mode,epoch:s.epoch,alreadyIsolated:true};
+    run(db,"UPDATE immunity_worlds SET mode='QUARANTINED',epoch=epoch+1,reason=?,blocked_until_ms=0,updated_at=? WHERE world=?",
+      reason,iso(),world);
+    run(db,'UPDATE immunity_credentials SET revoked=1 WHERE world=?',world);
+    run(db,'DELETE FROM immunity_recovery WHERE world=?',world);
+    audit(db,world,'QUARANTINED_'+reason,who,ref);
+    return {world,mode:'QUARANTINED',epoch:s.epoch+1,credentialsRevoked:true};
+  }
+  function quarantine(world,reason,evidenceRef,actor){
+    world=worldId(world);
+    if(!REASONS.has(reason))throw new DomainError('Invalid incident',400);
+    const who=actor?.role==='SECURITY_MONITOR'?monitor(actor):owner(actor);
+    if(typeof evidenceRef!=='string'||!evidenceRef.trim()||evidenceRef.length>500)throw new DomainError('Incident reference required');
+    return transact(db,()=>isolate(db,world,reason,who,evidenceRef));
+  }
+  /** A verified bridge-health monitor only. Ordinary client errors must not count as upstream failures. */
+  function recordOutcome(world,successful,actor){
+    world=worldId(world);monitor(actor);
+    if(typeof successful!=='boolean')throw new DomainError('Boolean health outcome required');
+    return transact(db,()=>{
+      const s=state(db,world);
+      if(s.mode==='QUARANTINED'||s.mode==='VERIFYING')throw new DomainError('Quarantined world cannot report health',403);
+      if(successful){
+        run(db,"UPDATE immunity_worlds SET mode='ACTIVE',failures=0,blocked_until_ms=0,limit_violations=0,updated_at=? WHERE world=?",iso(),world);
+        audit(db,world,'HEALTHY',actor.id);
+        return {world,mode:'ACTIVE'};
+      }
+      const failures=s.failures+1,open=s.mode==='PROBING'||failures>=tripFailures;
+      run(db,'UPDATE immunity_worlds SET mode=?,failures=?,blocked_until_ms=?,updated_at=? WHERE world=?',
+        open?'CIRCUIT_OPEN':s.mode,failures,open?now()+cooldownMs:0,iso(),world);
+      if(open)audit(db,world,'CIRCUIT_OPEN',actor.id);
+      return {world,mode:open?'CIRCUIT_OPEN':s.mode,failures};
+    });
+  }
+  /** A quarantined world stages a FRESH secret; old credentials stay revoked. */
+  function stageRecovery(world,newToken,flags,evidenceRef,actor){
+    world=worldId(world);owner(actor);
+    const digest=key(newToken);
+    if(!flags||flags.cleanWorkload!==true||flags.securityScan!==true||
+       flags.storageIntegrity!==true||flags.credentialsRotated!==true)
+      throw new DomainError('Independent clean workload, scan, data and key evidence required',409);
+    if(typeof evidenceRef!=='string'||!evidenceRef.trim()||evidenceRef.length>500)
+      throw new DomainError('Recovery evidence reference required');
+    return transact(db,()=>{
+      const s=state(db,world);
+      if(s.mode!=='QUARANTINED')throw new DomainError('World must be quarantined',409);
+      const previous=row(db,'SELECT key_digest FROM immunity_credentials WHERE world=?',world);
+      if(previous?.key_digest===digest)throw new DomainError('Old credential cannot be reused',409);
+      run(db,'UPDATE immunity_credentials SET key_digest=?,epoch=?,revoked=1 WHERE world=?',digest,s.epoch,world);
+      run(db,'INSERT INTO immunity_recovery VALUES(?,?,?,?,?,?,?,?,?)',world,evidenceRef,actor.id,1,1,1,1,0,iso());
+      run(db,"UPDATE immunity_worlds SET mode='VERIFYING',updated_at=? WHERE world=?",iso(),world);
+      audit(db,world,'RECOVERY_STAGED',actor.id,evidenceRef);
+      return {world,mode:'VERIFYING',requiresIndependentHealthProbes:2,credentialsEnabled:false};
+    });
+  }
+  function recordRecoveryProbe(world,passed,evidenceRef,actor){
+    world=worldId(world);monitor(actor);
+    if(typeof passed!=='boolean'||typeof evidenceRef!=='string'||!evidenceRef.trim()||evidenceRef.length>500)
+      throw new DomainError('Trusted probe result and evidence required');
+    return transact(db,()=>{
+      const s=state(db,world);
+      if(s.mode!=='VERIFYING')throw new DomainError('World is not verifying',409);
+      if(!passed){
+        // Retain staged secret revoked, require the entire recovery plan again.
+        run(db,'DELETE FROM immunity_recovery WHERE world=?',world);
+        run(db,"UPDATE immunity_worlds SET mode='QUARANTINED',updated_at=? WHERE world=?",iso(),world);
+        audit(db,world,'RECOVERY_PROBE_FAILED',actor.id,evidenceRef);
+        return {world,mode:'QUARANTINED',healthyProbes:0};
+      }
+      run(db,'UPDATE immunity_recovery SET health_probes=MIN(health_probes+1,2) WHERE world=?',world);
+      const probes=row(db,'SELECT health_probes FROM immunity_recovery WHERE world=?',world).health_probes;
+      audit(db,world,'RECOVERY_PROBE_PASSED',actor.id,evidenceRef);
+      return {world,mode:'VERIFYING',healthyProbes:probes};
+    });
+  }
+  function approveRecovery(world,actor){
+    world=worldId(world);owner(actor);
+    return transact(db,()=>{
+      if(state(db,world).mode!=='VERIFYING')throw new DomainError('World not verifying',409);
+      const r=row(db,'SELECT * FROM immunity_recovery WHERE world=?',world);
+      if(!r||r.health_probes<2||!r.clean_workload||!r.security_scan||!r.storage_integrity||!r.rotated_credentials)
+        throw new DomainError('Recovery evidence and probes incomplete',409);
+      if(r.submitted_by===actor.id)throw new DomainError('Independent owner approval required',403);
+      // An authorized owner identity is unique. A distinct approved security reviewer
+      // must countersign the submission; never bypass review by changing actor ID.
+      throw new DomainError('Independent security attestation not yet implemented; fail closed',503);
+    });
+  }
+  function inspect(world,actor){
+    world=worldId(world);owner(actor);
+    const s=state(db,world);
+    return {world,mode:s.mode,epoch:s.epoch,failures:s.failures,
+      blockedUntilMs:s.blocked_until_ms,reason:s.reason,
+      recoveryProbes:row(db,'SELECT health_probes FROM immunity_recovery WHERE world=?',world)?.health_probes??0};
+  }
+  return Object.freeze({enrollWorld,authorize,quarantine,recordOutcome,stageRecovery,
+    recordRecoveryProbe,approveRecovery,inspect});
+}

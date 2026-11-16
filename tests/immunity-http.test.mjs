@@ -87,3 +87,21 @@ test('production-style private gateway refuses prototype login/SSO/admin mutatio
     assert.equal(portal.status,200);
   },{disableLegacyOwnerAuth:true});
 });
+
+test('owner BFF read-only dashboard exposes only sanitized world-immunity state counts',async()=>{
+  await testServer(async({db,base})=>{
+    const monitor={id:'monitor',role:'SECURITY_MONITOR'};
+    const immunity=createWorldImmunity(db,{ownerUserId:'owner-uid'});
+    immunity.quarantine('business','OWNER_ISOLATION','owner-security-incident',monitor);
+    const response=await fetch(base+'/api/bridge/owner/overview',{headers:{authorization:'Bearer '+P}});
+    assert.equal(response.status,200);
+    const data=await response.json();
+    assert.equal(data.immunity.enforcement,'ON');
+    assert.equal(data.immunity.quarantined,1);
+    assert.equal(data.immunity.active,1);
+    assert.equal(data.immunity.verifying,0);
+    assert.equal(JSON.stringify(data.immunity).includes(B),false);
+    const unauthorized=await fetch(base+'/api/bridge/owner/overview');
+    assert.equal(unauthorized.status,401);
+  });
+});

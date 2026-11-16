@@ -11,7 +11,8 @@ import {
 } from './core.mjs';
 import {initializePrivateFactoryStore} from './factory/index.mjs';
 import {stageAuthenticatedRobotOrder} from './factory/bridge-intake.mjs';
-import {createWorldImmunity,ensureWorldImmunitySchema} from './security/world-immunity.mjs';
+import {createWorldImmunity} from './security/world-immunity.mjs';
+import {openImmunityStore} from './security/immunity-store.mjs';
 import {createWorldGatewayAdmission} from './security/gateway-admission.mjs';
 
 const MAX_BODY = 120_000;
@@ -135,11 +136,19 @@ export function createServer(options = {}) {
     process.env.JENAN_WORLD_IMMUNITY_ENFORCE === '1' || process.env.NODE_ENV === 'production';
   let worldGateway = null;
   let immunity = null;
+  let securityDb = db;
   if (enforceImmunity) {
-    initializePrivateFactoryStore(db);
-    ensureWorldImmunitySchema(db);
+    const production = process.env.NODE_ENV === 'production';
+    const separatePath = options.immunityDbPath ?? process.env.JENAN_IMMUNITY_DB_PATH;
+    if (options.immunityDb) securityDb = options.immunityDb;
+    else if (separatePath) securityDb = openImmunityStore(separatePath, {production});
+    else if (production) throw new Error('Dedicated JENAN_IMMUNITY_DB_PATH required in production');
+    // Fail closed if production would put all revocation state in the factory DB.
+    if (production && securityDb === db)
+      throw new Error('Production immunity datastore must be independent from factory database');
+    initializePrivateFactoryStore(db,{securityDb});
     const ownerUserId = options.ownerUserId ?? process.env.JENAN_INTELLIGENCE_OWNER_USER_ID;
-    immunity = createWorldImmunity(db, {ownerUserId});
+    immunity = createWorldImmunity(securityDb, {ownerUserId});
     let configuredPermissions;
     try {
       configuredPermissions = options.worldPermissions ??
@@ -151,11 +160,11 @@ export function createServer(options = {}) {
       worldPermissions: configuredPermissions,
       maxBodyBytes: MAX_BODY,
     });
-    // Bootstrap new worlds only. Existing/quarantined worlds are NEVER
-    // reactivated or rotated just because the application restarts.
+    // Bootstrap only genuinely new identities. Restarting never clears
+    // an isolated, revoked or verifying world.
     for (const [world,token] of worlds) {
-      if (!db.prepare('SELECT world FROM immunity_worlds WHERE world=?').get(world)) {
-        immunity.enrollWorld(world, token, {id: ownerUserId, role: 'SUPER_ADMIN'});
+      if (!securityDb.prepare('SELECT world FROM immunity_worlds WHERE world=?').get(world)) {
+        immunity.enrollWorld(world,token,{id:ownerUserId,role:'SUPER_ADMIN'});
       }
     }
   }
@@ -318,7 +327,7 @@ export function createServer(options = {}) {
       return send(res, 404, { error: 'Route unavailable' });
     } catch (err) { if (!res.headersSent) fail(res, err); }
   });
-  return { server, db };
+  return { server, db, securityDb };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

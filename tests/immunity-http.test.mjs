@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createServer} from '../src/server.mjs';
+import {openStore} from '../src/core.mjs';
+import {createWorldImmunity} from '../src/security/world-immunity.mjs';
+const B='b'.repeat(64),M='m'.repeat(64),P='p'.repeat(64),O='o'.repeat(64),R='r'.repeat(64);
+const policies={business:{operations:['orders:create','orders:read','results:read']},
+  market:{operations:['orders:create','orders:read','results:read']}};
+const testServer=async fn=>{
+  const db=openStore();
+  const server=createServer({db,ownerSecret:O,reviewerSecret:R,portalSecret:P,
+    ownerUserId:'owner-uid',enforceImmunity:true,
+    worldPermissions:policies,worldTokensJSON:JSON.stringify({business:B,market:M})}).server;
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const base='http://127.0.0.1:'+server.address().port;
+  const get=(token,path='/api/bridge/orders')=>fetch(base+path,{
+    headers:{authorization:'Bearer '+token},redirect:'error',
+  });
+  const post=(token,body)=>fetch(base+'/api/bridge/orders',{
+    method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},
+    body:JSON.stringify(body),redirect:'error',
+  });
+  try{await fn({db,server,get,post,base});}
+  finally{await new Promise(resolve=>server.close(resolve));db.close();}
+};
+test('private HTTP bridge authenticates world, scopes reads and safely stages robot orders',async()=>{
+  await testServer(async({db,get,post})=>{
+    const payload={idempotencyKey:'robot-001',kind:'ROBOT',title:'Robot request',description:'Non-executing test request',
+      specialization:'marketing',quantity:2,priority:'NORMAL'};
+    const ordered=await post(B,payload);
+    assert.equal(ordered.status,201);
+    const response=await ordered.json();
+    assert.equal(response.order.world,'business');
+    assert.equal(response.order.kind,'ROBOT');
+    const intake=db.prepare('SELECT * FROM factory_bridge_intake WHERE order_id=?').get(response.order.id);
+    assert.equal(intake.world,'business');
+    assert.equal(intake.state,'AWAITING_OWNER_MAPPING');
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM factory_batches').get().n,0);
+    const wrong=await get('x'.repeat(64));
+    assert.equal(wrong.status,401);
+    const businessRead=await (await get(B)).json();
+    const marketRead=await (await get(M)).json();
+    assert.equal(businessRead.orders.length,1);
+    assert.equal(marketRead.orders.length,0);
+    const duplicate=await post(B,payload);
+    assert.equal(duplicate.status,200);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM factory_bridge_intake').get().n,1);
+  });
+});
+test('security quarantine persists at HTTP boundary and healthy world continues',async()=>{
+  await testServer(async({db,get,post})=>{
+    const monitor={id:'trusted-security-monitor',role:'SECURITY_MONITOR'};
+    const immunity=createWorldImmunity(db,{ownerUserId:'owner-uid'});
+    const pre=await get(B);assert.equal(pre.status,200);
+    immunity.quarantine('business','SUSPECTED_COMPROMISE','local-integration-security-evidence',monitor);
+    assert.equal((await get(B)).status,401);
+    assert.equal((await post(B,{idempotencyKey:'nope',kind:'TASK',title:'x',description:'y'})).status,401);
+    assert.equal((await get(M)).status,200);
+    assert.equal(db.prepare("SELECT mode FROM immunity_worlds WHERE world='business'").get().mode,'QUARANTINED');
+  });
+});
+test('production gateway refuses missing authorization policy without falling back to static tokens',()=>{
+  const db=openStore();
+  try{
+    assert.throws(()=>createServer({db,ownerSecret:O,reviewerSecret:R,portalSecret:P,
+      ownerUserId:'owner-uid',enforceImmunity:true,
+      worldTokensJSON:JSON.stringify({business:B})}),
+    /Trusted per-world permissions configuration is required/);
+  }finally{db.close();}
+});

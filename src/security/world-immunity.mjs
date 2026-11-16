@@ -28,9 +28,37 @@ function state(db,world){
   if(!s)throw new DomainError('World unavailable',503);
   return s;
 }
+const AUDIT_GENESIS='0'.repeat(64);
+function auditHash(previous,world,id,action,actor,ref,createdAt){
+  return hash(JSON.stringify(['JENAN_IMMUNITY_AUDIT_V1',previous,world,id,action,actor,ref,createdAt]));
+}
 function audit(db,world,action,actor,ref=''){
-  run(db,'INSERT INTO immunity_audit(id,world,event,actor_id,evidence_reference,created_at) VALUES(?,?,?,?,?,?)',
-    randomUUID(),world,action,actor,ref,iso());
+  const id=randomUUID(),created=iso();
+  const prev=row(db,'SELECT entry_hash FROM immunity_audit WHERE world=? AND chain_version=1 ORDER BY rowid DESC LIMIT 1',world)?.entry_hash??AUDIT_GENESIS;
+  const digest=auditHash(prev,world,id,action,actor,ref,created);
+  run(db,'INSERT INTO immunity_audit(id,world,event,actor_id,evidence_reference,created_at,previous_hash,entry_hash,chain_version) VALUES(?,?,?,?,?,?,?,?,1)',
+    id,world,action,actor,ref,created,prev,digest);
+}
+/**
+ * Read-only detection of local audit mutation. Legacy rows are reported but
+ * not treated as cryptographically verified. A hostile DB administrator can
+ * reforge an unsigned hash chain, so deploy external signed audit checkpoints.
+ */
+export function verifyWorldImmunityAudit(db,world){
+  world=worldId(world);
+  const records=db.prepare('SELECT id,world,event,actor_id,evidence_reference,created_at,previous_hash,entry_hash,chain_version FROM immunity_audit WHERE world=? ORDER BY rowid').all(world);
+  let previous=AUDIT_GENESIS,legacy=0,verified=0;
+  for(const item of records){
+    if(item.chain_version!==1){legacy++;continue;}
+    const wanted=auditHash(previous,item.world,item.id,item.event,item.actor_id,item.evidence_reference,item.created_at);
+    if(item.previous_hash!==previous||item.entry_hash!==wanted){
+      return Object.freeze({world,valid:false,verifiedEvents:verified,legacyEvents:legacy,
+        externalCheckpointRequired:true});
+    }
+    previous=wanted;verified++;
+  }
+  return Object.freeze({world,valid:true,verifiedEvents:verified,legacyEvents:legacy,
+    terminalHash:previous,externalCheckpointRequired:true});
 }
 export function ensureWorldImmunitySchema(db){
   db.exec("CREATE TABLE IF NOT EXISTS immunity_worlds (world TEXT PRIMARY KEY,mode TEXT NOT NULL CHECK(mode IN ('ACTIVE','CIRCUIT_OPEN','PROBING','QUARANTINED','VERIFYING')),epoch INTEGER NOT NULL DEFAULT 1,window_ms INTEGER NOT NULL DEFAULT 0,requests INTEGER NOT NULL DEFAULT 0,limit_violations INTEGER NOT NULL DEFAULT 0,failures INTEGER NOT NULL DEFAULT 0,blocked_until_ms INTEGER NOT NULL DEFAULT 0,reason TEXT,updated_at TEXT NOT NULL)");
@@ -50,6 +78,10 @@ export function ensureWorldImmunitySchema(db){
   }
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_immunity_pending_key ON immunity_recovery(pending_key_digest) WHERE pending_key_digest IS NOT NULL");
   db.exec("CREATE TABLE IF NOT EXISTS immunity_audit (id TEXT PRIMARY KEY,world TEXT NOT NULL,event TEXT NOT NULL,actor_id TEXT NOT NULL,evidence_reference TEXT NOT NULL,created_at TEXT NOT NULL)");
+  const auditColumns=new Set(db.prepare('PRAGMA table_info(immunity_audit)').all().map(c=>c.name));
+  if(!auditColumns.has('previous_hash'))db.exec('ALTER TABLE immunity_audit ADD COLUMN previous_hash TEXT');
+  if(!auditColumns.has('entry_hash'))db.exec('ALTER TABLE immunity_audit ADD COLUMN entry_hash TEXT');
+  if(!auditColumns.has('chain_version'))db.exec('ALTER TABLE immunity_audit ADD COLUMN chain_version INTEGER NOT NULL DEFAULT 0');
   db.exec("CREATE INDEX IF NOT EXISTS idx_immunity_audit_world ON immunity_audit(world,created_at)");
 }
 export function createWorldImmunity(db,{ownerUserId,authority=null,requireVerifiedActors=false,now=()=>Date.now(),maxRequests=90,windowMs=60000,tripFailures=4,cooldownMs=20000,tripRateViolations=3}={}){

@@ -7,6 +7,7 @@
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {DomainError} from '../core.mjs';
+import {documentWorkInsideTransaction} from '../documents/center.mjs';
 
 export const TRAINING_PROGRAM = Object.freeze(JSON.parse(readFileSync(
   new URL('../../config/workforce/competency-paths.v1.json',import.meta.url),'utf8',
@@ -70,6 +71,16 @@ export async function enrollExistingRobot(db,input,actor,{lookupSourceRobot}={})
     const id=randomUUID(),at=time();
     run(db,'INSERT INTO workforce_training_enrollments VALUES(?,?,?,?,?,?,?,?,?,?)',
       id,sourceRobotId,teamId,'BASELINE_REQUIRED',source.status,source.specialization,at,actor.id,at,at);
+    documentWorkInsideTransaction(db,{
+      idempotencyKey:'training:baseline:'+id,kind:'TRAINING_BASELINE',world:'intelligence',
+      title:'Baseline enrollment for specialist team '+teamId,specialty:team.role,
+      authorId:sourceRobotId,contributors:[sourceRobotId,actor.id],
+      rightsBasis:'UNDETERMINED',rightsClaimant:'JENAN PRO - ownership claim pending review',
+      aiContribution:'UNKNOWN',sourceReference:'verified Business World roster identity: '+sourceRobotId,
+      evidenceReference:'training enrollment ID: '+id,
+      summary:'Robot registered for baseline training; no knowledge, new skill, certification or robot execution is implied.',
+      sourceRobotId,
+    },actor);
     audit(db,actor,'training.roster.confirmed',id,{teamId,sourceRobotId,sourceStatus:source.status});
     return {id,teamId,sourceRobotId,status:'BASELINE_REQUIRED',trainingCompleted:false,runtimeActivated:false};
   });
@@ -115,6 +126,20 @@ export function recordTrainingCapstone(db,input,reviewer){
       id,enrollment.id,index,artifactRef,testRef,reviewer.id,
       scores.professionalQuality,scores.correctness,scores.security,
       scores.documentation,scores.independentReview,JSON.stringify(gates),passed?1:0,time());
+    documentWorkInsideTransaction(db,{
+      idempotencyKey:'training:capstone:'+enrollment.id+':'+index,
+      kind:'TRAINING_ASSESSMENT',world:'intelligence',
+      title:'Specialist capstone evidence '+team.teamId+' #'+(index+1),
+      specialty:team.role,authorId:enrollment.source_robot_id,
+      contributors:[enrollment.source_robot_id,reviewer.id],
+      rightsBasis:'UNDETERMINED',rightsClaimant:'JENAN PRO - ownership claim pending review',
+      aiContribution:'UNKNOWN',sourceReference:artifactRef,evidenceReference:testRef,
+      summary:JSON.stringify({trainingRecord:id,teamId:team.teamId,capstoneIndex:index,
+        professionalQuality:scores.professionalQuality,correctness:scores.correctness,
+        security:scores.security,documentation:scores.documentation,
+        independentReview:scores.independentReview,gates,passed}),
+      sourceRobotId:enrollment.source_robot_id,
+    },reviewer);
     audit(db,reviewer,'training.capstone.reviewed',id,{enrollmentId:enrollment.id,index,passed});
     run(db,'UPDATE workforce_training_enrollments SET status=?,updated_at=? WHERE id=?',
       'TRAINING_REVIEW_IN_PROGRESS',time(),enrollment.id);
@@ -136,6 +161,17 @@ export function reviewTrainingPilotEligibility(db,enrollmentId,actor){
   return tx(db,()=>{
     run(db,'UPDATE workforce_training_enrollments SET status=?,updated_at=? WHERE id=?',
       'PILOT_ELIGIBLE_NOT_ACTIVATED',time(),record.id);
+    documentWorkInsideTransaction(db,{
+      idempotencyKey:'training:pilot:'+record.id,kind:'SKILL_PROGRESS',world:'intelligence',
+      title:'Specialist pilot eligibility review '+team.teamId,
+      specialty:team.role,authorId:record.source_robot_id,
+      contributors:[record.source_robot_id,actor.id],
+      rightsBasis:'UNDETERMINED',rightsClaimant:'JENAN PRO - ownership claim pending review',
+      aiContribution:'UNKNOWN',sourceReference:'training enrollment: '+record.id,
+      evidenceReference:'approved capstone review count: '+attempts.length,
+      summary:'All specialty capstones passed and owner reviewed. ELIGIBLE FOR PILOT ONLY; no live model execution, deployment, certificate or autonomous access.',
+      sourceRobotId:record.source_robot_id,
+    },actor);
     audit(db,actor,'training.pilot.eligibility.approved',record.id,{teamId:team.teamId});
     return {enrollmentId:record.id,teamId:team.teamId,status:'PILOT_ELIGIBLE_NOT_ACTIVATED',
       productionAccess:false,modelCallsAuthorized:false,robotActivated:false};

@@ -55,3 +55,10 @@ test('signed fallback classification and exact service read scope cannot be subs
   changed.classification='READ_ONLY_VERIFIED';
   assert.throws(()=>verifyReadOnlyFallback({assertActive,snapshot:changed,principal,service:'results',at:time,publicKey}),/Verified fallback unavailable/);
 });
+
+test('fallback requires an Ed25519 public verification key and canonical signature',()=>{
+  const snapshot=sample();
+  const rsa=generateKeyPairSync('rsa',{modulusLength:2048}).publicKey;
+  assert.throws(()=>verifyReadOnlyFallback({assertActive,snapshot,principal,service:'results',at:time,publicKey:rsa}),/Verified fallback unavailable/);
+  assert.throws(()=>verifyReadOnlyFallback({assertActive,snapshot:{...snapshot,signature:snapshot.signature+' '},principal,service:'results',at:time,publicKey}),/Verified fallback unavailable/);
+});

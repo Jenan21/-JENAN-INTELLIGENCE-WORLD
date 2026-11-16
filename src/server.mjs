@@ -13,6 +13,7 @@ import {
 import {initializePrivateFactoryStore} from './factory/index.mjs';
 import {stageAuthenticatedRobotOrder} from './factory/bridge-intake.mjs';
 import {createWorldImmunity} from './security/world-immunity.mjs';
+import {createControlAuthority} from './security/control-authority.mjs';
 import {openImmunityStore} from './security/immunity-store.mjs';
 import {createWorldGatewayAdmission} from './security/gateway-admission.mjs';
 
@@ -153,7 +154,18 @@ export function createServer(options = {}) {
       throw new Error('Production immunity datastore must be independent from factory database');
     initializePrivateFactoryStore(db,{securityDb});
     const ownerUserId = options.ownerUserId ?? process.env.JENAN_INTELLIGENCE_OWNER_USER_ID;
-    immunity = createWorldImmunity(securityDb, {ownerUserId});
+    const authorityConfig=options.securityAuthorityConfig??(production?{
+      ownerUserId,
+      monitorId:process.env.JENAN_IMMUNITY_MONITOR_ID,
+      reviewerId:process.env.JENAN_IMMUNITY_REVIEWER_ID,
+      ownerSecret:process.env.JENAN_IMMUNITY_OWNER_CONTROL_SECRET,
+      monitorSecret:process.env.JENAN_IMMUNITY_MONITOR_CONTROL_SECRET,
+      reviewerSecret:process.env.JENAN_IMMUNITY_REVIEWER_CONTROL_SECRET,
+    }:null);
+    const authority=authorityConfig?createControlAuthority(authorityConfig):null;
+    immunity = createWorldImmunity(securityDb, {
+      ownerUserId,authority,requireVerifiedActors:production,
+    });
     let configuredPermissions;
     try {
       configuredPermissions = options.worldPermissions ??
@@ -169,7 +181,10 @@ export function createServer(options = {}) {
     // an isolated, revoked or verifying world.
     for (const [world,token] of worlds) {
       if (!securityDb.prepare('SELECT world FROM immunity_worlds WHERE world=?').get(world)) {
-        immunity.enrollWorld(world,token,{id:ownerUserId,role:'SUPER_ADMIN'});
+        immunity.enrollWorld(world,token,{
+          id:ownerUserId,role:'SUPER_ADMIN',
+          ...(authorityConfig?{proof:authorityConfig.ownerSecret}:{}),
+        });
       }
     }
   }

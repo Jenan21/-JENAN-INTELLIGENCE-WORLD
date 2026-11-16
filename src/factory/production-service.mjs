@@ -89,7 +89,7 @@ export function attachCertifiedCandidate(db,batchId,profileId,actor){
     if(batch.status!=='DRAFT')throw new DomainError('Batch is not editable',409);
     const profile=get(db,'SELECT id,blueprint_id,world,specialization,mission,status FROM academy_profiles WHERE id=?',profileId);
     if(!profile||profile.status!=='CERTIFIED'||
-      !get(db,'SELECT id FROM academy_certifications WHERE profile_id=? AND status=?',profileId,'CERTIFIED'))
+      !get(db,'SELECT id FROM academy_certifications WHERE profile_id=? AND status=? AND expires_at>?',profileId,'CERTIFIED',now()))
       throw new DomainError('Independent academy certification required',403);
     if(profile.blueprint_id!==batch.blueprint_id||profile.world!==batch.world||
       profile.specialization!==batch.specialization||profile.mission!==batch.mission)
@@ -121,8 +121,8 @@ export function approveFactoryBatchPlan(db,batchId,actor){
   return tx(db,()=>{
     const batch=findBatch(db,batchId);
     if(batch.status!=='AWAITING_OWNER_REVIEW')throw new DomainError('Batch not awaiting approval',409);
-    const selected=all(db,'SELECT p.status,c.status AS certificate_status FROM factory_batch_candidates b JOIN academy_profiles p ON p.id=b.profile_id JOIN academy_certifications c ON c.profile_id=b.profile_id WHERE b.batch_id=?',batchId);
-    if(selected.length!==batch.quantity||selected.some(p=>p.status!=='CERTIFIED'||p.certificate_status!=='CERTIFIED'))
+    const selected=all(db,'SELECT p.status,c.status AS certificate_status,c.expires_at FROM factory_batch_candidates b JOIN academy_profiles p ON p.id=b.profile_id JOIN academy_certifications c ON c.profile_id=b.profile_id WHERE b.batch_id=?',batchId);
+    if(selected.length!==batch.quantity||selected.some(p=>p.status!=='CERTIFIED'||p.certificate_status!=='CERTIFIED'||p.expires_at<=now()))
       throw new DomainError('Some candidates have no valid certification',403);
     run(db,'UPDATE factory_batches SET status=?,approved_by=?,updated_at=? WHERE id=?',
       'PLAN_APPROVED_NOT_EXECUTABLE',actor.id,now(),batchId);

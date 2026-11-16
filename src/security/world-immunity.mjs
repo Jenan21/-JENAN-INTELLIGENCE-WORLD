@@ -227,6 +227,23 @@ export function createWorldImmunity(db,{ownerUserId,now=()=>Date.now(),maxReques
       return {world,mode:'ACTIVE',epoch:s.epoch,credentialsRotated:true,oldKeyRevoked:true};
     });
   }
+  /**
+   * Revocation fence for an operation admitted before a concurrent quarantine.
+   * Call again after parsing an asynchronous body and before sending results.
+   * Resource writes require an additional check inside their OWN DB transaction.
+   */
+  function assertWorldEpoch(world,epoch){
+    world=worldId(world);
+    if(!Number.isSafeInteger(epoch)||epoch<1)throw new DomainError('World permission revoked',403);
+    const live=state(db,world);
+    const credential=row(db,'SELECT revoked,epoch FROM immunity_credentials WHERE world=?',world);
+    if(!credential||credential.revoked||credential.epoch!==epoch||live.epoch!==epoch||
+       (live.mode!=='ACTIVE'&&live.mode!=='PROBING'))
+      throw new DomainError('World permission revoked',403);
+    if(live.mode==='PROBING'&&live.blocked_until_ms<now())
+      throw new DomainError('World probe expired',503);
+    return true;
+  }
   function inspect(world,actor){
     world=worldId(world);owner(actor);
     const s=state(db,world);
@@ -235,5 +252,5 @@ export function createWorldImmunity(db,{ownerUserId,now=()=>Date.now(),maxReques
       recoveryProbes:row(db,'SELECT health_probes FROM immunity_recovery WHERE world=?',world)?.health_probes??0};
   }
   return Object.freeze({enrollWorld,authorize,quarantine,recordOutcome,stageRecovery,
-    recordRecoveryProbe,attestRecovery,approveRecovery,inspect});
+    recordRecoveryProbe,attestRecovery,approveRecovery,assertWorldEpoch,inspect});
 }

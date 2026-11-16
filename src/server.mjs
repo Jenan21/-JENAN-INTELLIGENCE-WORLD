@@ -251,14 +251,16 @@ export function createServer(options = {}) {
       if (path.startsWith('/api/bridge/')) {
         const auth = req.headers.authorization || '';
         let world;
+        let admitted = null;
         if (worldGateway) {
           const declaredLength = req.headers['content-length'];
           const length = declaredLength === undefined ? null : Number(declaredLength);
-          // Identity and operation authorization occur before any body read.
-          const principal = worldGateway.authorizeOperation({
+          // Authorization is performed BEFORE request body parsing. A second
+          // epoch fence after asynchronous parsing rejects a newly isolated world.
+          admitted = worldGateway.authorizeOperation({
             authorization: auth, method: req.method, path, contentLength: length,
           });
-          world = principal.world;
+          world = admitted.world;
         } else {
           // Legacy local-test behavior only: never used in production.
           const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
@@ -267,15 +269,26 @@ export function createServer(options = {}) {
           world = matches[0][0];
         }
         if (req.method === 'POST' && path === '/api/bridge/orders') {
-          const result = createOrder(db, world, await requestBody(req));
+          const input = await requestBody(req);
+          if (admitted) worldGateway.assertActive(admitted);
+          const result = createOrder(db, world, input);
           // A verified world may STAGE a draft intake only; this starts
           // no manufacturing, model, robot, paid service or worker.
-          if (worldGateway && result.order.kind === 'ROBOT')
+          if (admitted && result.order.kind === 'ROBOT')
             stageAuthenticatedRobotOrder(db, result.order.id, world);
+          if (admitted) worldGateway.assertActive(admitted);
           return send(res, result.created ? 201 : 200, result);
         }
-        if (req.method === 'GET' && path === '/api/bridge/results') return send(res, 200, { results: listResults(db, world) });
-        if (req.method === 'GET' && path === '/api/bridge/orders') return send(res, 200, { orders: listOrders(db, world) });
+        if (req.method === 'GET' && path === '/api/bridge/results') {
+          const results = listResults(db, world);
+          if (admitted) worldGateway.assertActive(admitted);
+          return send(res, 200, { results });
+        }
+        if (req.method === 'GET' && path === '/api/bridge/orders') {
+          const orders = listOrders(db, world);
+          if (admitted) worldGateway.assertActive(admitted);
+          return send(res, 200, { orders });
+        }
         return send(res, 404, { error: 'Route unavailable' });
       }
       if (path === '/api/reviewer/knowledge/review' && req.method === 'POST') {

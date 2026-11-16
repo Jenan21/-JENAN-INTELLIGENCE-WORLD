@@ -35,8 +35,10 @@ test('unapproved endpoints and oversized requests fail before invoking service',
   try{
     assert.throws(()=>call(api,'Bearer '+tokenBusiness,'POST','/api/bridge/knowledge'),/Route unavailable/);
     assert.throws(()=>call(api,'Bearer '+tokenBusiness,'POST','/api/bridge/orders',120001),/Payload too large/);
-    assert.throws(()=>createWorldGatewayAdmission({authorize:()=>({world:'business',epoch:1})},
-      {worldPermissions:{business:{operations:['*']}}}),/Invalid trusted server-side gateway policy/);
+    assert.throws(()=>createWorldGatewayAdmission({
+      authorize:()=>({world:'business',epoch:1}),
+      assertWorldEpoch:()=>true,
+    },{worldPermissions:{business:{operations:['*']}}}),/Invalid trusted server-side gateway policy/);
   }finally{db.close();}
 });
 test('quarantined world is rejected while healthy world remains admitted',()=>{

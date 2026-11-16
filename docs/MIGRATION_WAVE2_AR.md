@@ -41,6 +41,14 @@ db.close();
 
 لا تُعد هذه التهيئة ترحيلًا لبيانات الإنتاج. يجب استخدام ملف SQLite خاص مستدام، وجدولة نسخ احتياطية مشفرة، ومراجعة عمليات ترقية المخطط قبل الاستخدام الإنتاجي.
 
+## نقطة التشغيل الداخلية
+
+للاستخدام اللاحق داخل خادم خاص وآمن يوجد `src/factory/index.mjs`:
+- `initializePrivateFactoryStore(db)` لتهيئة جداول المكونات الخمسة صراحةً، دون تشغيل خادم أو عامل مهام.
+- `privateFactorySnapshot(db)` لإحصاء السجلات الفعلية والمُعتمدة دون أي اتصال بالنماذج أو تفعيل لروبوت.
+- يقتصر تكوين جهة استدعاء API على خدمة مالك موثوقة ومصادق عليها. لا توجد في هذا الفرع واجهة HTTP تسمح بدخول الروبوتات أو بطلب المعرفة.
+- `retrieveCertifiedRobotKnowledge` يشترط سياق هوية روبوت مُثبتًا من خادم موثوق ومتطابقًا مع الملف الأكاديمي والعالم والمهمة؛ توفير قيم `principal` برمجيًا من متصفح غير موثوق ليس تحققًا من الهوية.
+
 ## بوابات الأمان
 
 1. تقديم طلب جديد لإنشاء برنامج أو مرشح أو دفعة، وإصدار منح المعرفة، يتطلب `SUPER_ADMIN` من الطبقة الداخلية؛ يجب أن يتحقق **حد API الموثوق** من الهوية قبل استدعاء الخدمات عند الربط لاحقًا.
@@ -57,7 +65,8 @@ db.close();
 node --test tests/migrated-core.test.mjs tests/certification-policy.test.mjs
 node --test tests/central-migration.test.mjs tests/factory-production.test.mjs
 node --test tests/model-routing.test.mjs tests/academy-queue.test.mjs
-node --test tests/academy-exam-config.test.mjs
+node --test tests/academy-exam-config.test.mjs tests/certificate-expiry.test.mjs
+node --test tests/factory-init.test.mjs
 npm test
 npm run verify:catalog
 ```

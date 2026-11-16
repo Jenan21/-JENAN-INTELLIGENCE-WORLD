@@ -12,6 +12,7 @@ import { ensureFactoryBridgeIntakeSchema } from './bridge-intake.mjs';
 import { ensureModelRoutingSchema } from '../models/routing.mjs';
 import { ensureWorkforceTrainingSchema } from '../academy/workforce-upskilling.mjs';
 import { ensureRobotGovernanceSchema } from './governance.mjs';
+import { ensureDocumentCenterSchema } from '../documents/center.mjs';
 
 export function initializePrivateFactoryStore(db) {
   ensureAcademySchema(db);
@@ -23,6 +24,7 @@ export function initializePrivateFactoryStore(db) {
   ensureModelRoutingSchema(db);
   ensureWorkforceTrainingSchema(db);
   ensureRobotGovernanceSchema(db);
+  ensureDocumentCenterSchema(db);
   return Object.freeze({ initialized: true, serverStarted: false, robotsActivated: 0,
     externalModelCalls: 0, automaticTasks: false });
 }
@@ -46,6 +48,8 @@ export function privateFactorySnapshot(db) {
     modelCatalogEntries: count('model_catalog'),
     trainingCohortEnrollments: count('workforce_training_enrollments'),
     governanceAssignments: count('robot_governance_roster'),
+    documentCenterRecords: count('doc_center_records'),
+    informationCenterInbox: count('central_information_intake'),
     executableRobotsProducedByThisFactory: 0,
     automaticTasksStarted: 0,
     externalModelCalls: 0,

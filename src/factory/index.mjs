@@ -1,0 +1,38 @@
+/**
+ * One explicit initialization entry point for the transferred Intelligence
+ * World components. Nothing is started automatically and no HTTP routes
+ * or external providers are registered by importing this module.
+ */
+import { ensureAcademySchema } from '../academy/registry.mjs';
+import { ensureAcademyQueueSchema } from '../academy/queue.mjs';
+import { ensureCentralKnowledgeSchema } from '../knowledge/registry.mjs';
+import { ensureFactorySchema } from './production-service.mjs';
+import { ensureModelRoutingSchema } from '../models/routing.mjs';
+
+export function initializePrivateFactoryStore(db) {
+  ensureAcademySchema(db);
+  ensureAcademyQueueSchema(db);
+  ensureCentralKnowledgeSchema(db);
+  ensureFactorySchema(db);
+  ensureModelRoutingSchema(db);
+  return Object.freeze({ initialized: true, serverStarted: false, robotsActivated: 0,
+    externalModelCalls: 0, automaticTasks: false });
+}
+export function privateFactorySnapshot(db) {
+  const count = table => db.prepare('SELECT COUNT(*) AS n FROM '+table).get().n;
+  // Only names fixed in this module may be queried; never accept a table name from HTTP input.
+  return Object.freeze({
+    academyPrograms: count('academy_programs'),
+    academyCandidates: count('academy_profiles'),
+    certifiedCandidates: db.prepare(`SELECT COUNT(*) AS n FROM academy_profiles p JOIN academy_certifications c
+      ON c.profile_id=p.id WHERE p.status='CERTIFIED' AND c.status='CERTIFIED' AND c.expires_at>?`).get(new Date().toISOString()).n,
+    knowledgeSources: count('central_knowledge_sources'),
+    knowledgeVersions: count('central_knowledge_versions'),
+    knowledgeGrants: count('central_knowledge_grants'),
+    productionBatches: count('factory_batches'),
+    modelCatalogEntries: count('model_catalog'),
+    executableRobotsProducedByThisFactory: 0,
+    automaticTasksStarted: 0,
+    externalModelCalls: 0,
+  });
+}

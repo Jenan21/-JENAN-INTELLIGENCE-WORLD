@@ -1,0 +1,49 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {openStore} from '../src/core.mjs';
+import {ensureWorldImmunitySchema,createWorldImmunity} from '../src/security/world-immunity.mjs';
+import {createWorldGatewayAdmission} from '../src/security/gateway-admission.mjs';
+const owner={id:'owner-id',role:'SUPER_ADMIN'};
+const monitor={id:'trusted-security-monitor',role:'SECURITY_MONITOR'};
+const tokenBusiness='b'.repeat(64),tokenSoftware='s'.repeat(64);
+const make=()=>{
+  const db=openStore();ensureWorldImmunitySchema(db);
+  const immunity=createWorldImmunity(db,{ownerUserId:owner.id,maxRequests:10});
+  immunity.enrollWorld('business',tokenBusiness,owner);
+  immunity.enrollWorld('software',tokenSoftware,owner);
+  const api=createWorldGatewayAdmission(immunity,{worldPermissions:{
+    business:{operations:['orders:create','orders:read','results:read']},
+    software:{operations:['orders:read','results:read']},
+  }});
+  return {db,immunity,api};
+};
+const call=(api,authorization,method='GET',path='/api/bridge/orders',contentLength=null)=>
+  api.authorizeOperation({authorization,method,path,contentLength});
+test('gateway uses server-verified bearer identity, never caller world ID',()=>{
+  const {db,api}=make();
+  try{
+    assert.deepEqual(call(api,'Bearer '+tokenBusiness).world,'business');
+    assert.deepEqual(call(api,'Bearer '+tokenSoftware).world,'software');
+    assert.throws(()=>call(api,'Bearer invalid'),/Unauthorized world/);
+    assert.throws(()=>call(api,null),/Unauthorized world/);
+    assert.throws(()=>call(api,'Bearer '+tokenSoftware,'POST','/api/bridge/orders'),/World scope denied/);
+    assert.equal(call(api,'Bearer '+tokenBusiness,'POST','/api/bridge/orders').permission,'orders:create');
+  }finally{db.close();}
+});
+test('unapproved endpoints and oversized requests fail before invoking service',()=>{
+  const {db,api}=make();
+  try{
+    assert.throws(()=>call(api,'Bearer '+tokenBusiness,'POST','/api/bridge/knowledge'),/Route unavailable/);
+    assert.throws(()=>call(api,'Bearer '+tokenBusiness,'POST','/api/bridge/orders',120001),/Payload too large/);
+    assert.throws(()=>createWorldGatewayAdmission({authorize:()=>({world:'business',epoch:1})},
+      {worldPermissions:{business:{operations:['*']}}}),/Invalid trusted server-side gateway policy/);
+  }finally{db.close();}
+});
+test('quarantined world is rejected while healthy world remains admitted',()=>{
+  const {db,api,immunity}=make();
+  try{
+    immunity.quarantine('business','SUSPECTED_COMPROMISE','incident-239',monitor);
+    assert.throws(()=>call(api,'Bearer '+tokenBusiness),/Unauthorized world/);
+    assert.equal(call(api,'Bearer '+tokenSoftware).world,'software');
+  }finally{db.close();}
+});

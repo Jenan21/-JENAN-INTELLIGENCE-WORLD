@@ -16,8 +16,10 @@ const WORLD=/^[a-z][a-z0-9_-]{1,69}$/;
 const REASONS=new Set(['SUSPECTED_COMPROMISE','CREDENTIAL_LEAK','DATA_EXFILTRATION','POLICY_VIOLATION','OWNER_ISOLATION','REPEATED_ANOMALY']);
 function worldId(id){if(typeof id!=='string'||!WORLD.test(id))throw new DomainError('Invalid world',400);return id;}
 function key(token){if(typeof token!=='string'||token.length<48||token.length>512||!/^[\x21-\x7e]+$/.test(token))throw new DomainError('Invalid credential',400);return hash(token);}
-function actorId(actor,role,ownerId){
+function actorId(actor,role,ownerId,authority){
   if(!actor||actor.role!==role||typeof actor.id!=='string'||!actor.id.trim()||(role==='SUPER_ADMIN'&&actor.id!==ownerId))
+    throw new DomainError('Trusted security authority required',403);
+  if(authority && authority.verify(actor,role)!==true)
     throw new DomainError('Trusted security authority required',403);
   return actor.id;
 }
@@ -50,13 +52,15 @@ export function ensureWorldImmunitySchema(db){
   db.exec("CREATE TABLE IF NOT EXISTS immunity_audit (id TEXT PRIMARY KEY,world TEXT NOT NULL,event TEXT NOT NULL,actor_id TEXT NOT NULL,evidence_reference TEXT NOT NULL,created_at TEXT NOT NULL)");
   db.exec("CREATE INDEX IF NOT EXISTS idx_immunity_audit_world ON immunity_audit(world,created_at)");
 }
-export function createWorldImmunity(db,{ownerUserId,now=()=>Date.now(),maxRequests=90,windowMs=60000,tripFailures=4,cooldownMs=20000,tripRateViolations=3}={}){
+export function createWorldImmunity(db,{ownerUserId,authority=null,requireVerifiedActors=false,now=()=>Date.now(),maxRequests=90,windowMs=60000,tripFailures=4,cooldownMs=20000,tripRateViolations=3}={}){
   if(typeof ownerUserId!=='string'||!ownerUserId.trim())throw new Error('Owner identity must be configured; fail closed');
   for(const x of [maxRequests,windowMs,tripFailures,cooldownMs,tripRateViolations])
     if(!Number.isSafeInteger(x)||x<1)throw new Error('Invalid immunity policy');
-  const owner=actor=>actorId(actor,'SUPER_ADMIN',ownerUserId);
-  const monitor=actor=>actorId(actor,'SECURITY_MONITOR',ownerUserId);
-  const reviewer=actor=>actorId(actor,'SECURITY_REVIEWER',ownerUserId);
+  if(requireVerifiedActors&&(!authority||typeof authority.verify!=='function'))
+    throw new Error('Authenticated security control-plane authority is required');
+  const owner=actor=>actorId(actor,'SUPER_ADMIN',ownerUserId,authority);
+  const monitor=actor=>actorId(actor,'SECURITY_MONITOR',ownerUserId,authority);
+  const reviewer=actor=>actorId(actor,'SECURITY_REVIEWER',ownerUserId,authority);
   function enrollWorld(world,token,actor){
     world=worldId(world);owner(actor);const digest=key(token);
     return transact(db,()=>{

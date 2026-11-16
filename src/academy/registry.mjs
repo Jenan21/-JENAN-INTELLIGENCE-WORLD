@@ -79,7 +79,7 @@ export function ensureAcademySchema(db) {
     );
     CREATE TABLE IF NOT EXISTS academy_certifications(
       id TEXT PRIMARY KEY, profile_id TEXT NOT NULL UNIQUE, status TEXT NOT NULL,
-      reviewer_id TEXT NOT NULL, issued_at TEXT NOT NULL,
+      reviewer_id TEXT NOT NULL, issued_at TEXT NOT NULL,expires_at TEXT NOT NULL,
       FOREIGN KEY(profile_id) REFERENCES academy_profiles(id)
     );
     CREATE TABLE IF NOT EXISTS academy_audit(
@@ -205,8 +205,10 @@ export function completeRemedialTraining(db, id, type, actor) {
   const retry = type==='REAL_WORLD' ? 'REAL_WORLD_EXAM' : statusAfterRemedial(type);
   return advance(db,id,'REMEDIAL_TRAINING',retry,actor,'academy.remediation.completed');
 }
-export function reviewAcademyCertification(db, id, actor) {
+export function reviewAcademyCertification(db, id, actor, {validityDays=365}={}) {
   requireRole(actor,['SUPER_ADMIN','ACADEMY_REVIEWER']);
+  if(!Number.isInteger(validityDays)||validityDays<1||validityDays>365)
+    throw new DomainError('Certificate validity must be 1-365 days');
   return transact(db, () => {
     const p = profile(db,id);
     if (p.status !== 'CERTIFICATION_REVIEW') throw new DomainError('Candidate not ready for certification',409);
@@ -221,10 +223,12 @@ export function reviewAcademyCertification(db, id, actor) {
     if (attempts.some(item => item.evaluator_id === actor.id)) throw new DomainError('Independent certification reviewer required',403);
     if (get(db,'SELECT id FROM academy_certifications WHERE profile_id=?',id)) throw new DomainError('Already certified',409);
     const certId=randomUUID();
-    run(db,'INSERT INTO academy_certifications VALUES(?,?,?,?,?)',certId,id,'CERTIFIED',actor.id,time());
+    const issuedAt=time();
+    const expiresAt=new Date(Date.now()+validityDays*86400000).toISOString();
+    run(db,'INSERT INTO academy_certifications VALUES(?,?,?,?,?,?)',certId,id,'CERTIFIED',actor.id,issuedAt,expiresAt);
     run(db,'UPDATE academy_profiles SET status=?,updated_at=? WHERE id=?','CERTIFIED',time(),id);
     audit(db,actor,'academy.certification.approved',id,{certificateId:certId});
-    return {certified:true, certificateId:certId, executable:false};
+    return {certified:true, certificateId:certId, expiresAt, executable:false};
   });
 }
 export function getAcademyProfile(db, id) {
@@ -233,7 +237,7 @@ export function getAcademyProfile(db, id) {
     mission:p.mission, programId:p.program_id, status:p.status,
     scores:{theoryScore:p.theory_score,practicalScore:p.practical_score,blindScore:p.blind_score,realWorldScore:p.real_world_score},
     level:deriveLevel({theoryScore:p.theory_score,practicalScore:p.practical_score,blindScore:p.blind_score,realWorldScore:p.real_world_score}),
-    certified:Boolean(get(db,'SELECT id FROM academy_certifications WHERE profile_id=?',id)), executable:false };
+    certified:Boolean(get(db,'SELECT id FROM academy_certifications WHERE profile_id=? AND status=? AND expires_at>?',id,'CERTIFIED',time())), executable:false };
 }
 export function listAcademyAudit(db, actor) {
   requireRole(actor,['SUPER_ADMIN']);

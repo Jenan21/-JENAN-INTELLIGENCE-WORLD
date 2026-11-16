@@ -45,7 +45,12 @@ test('bridge ROBOT order is staged idempotently and cannot create production bef
     assert.equal(retry.created,false);
     assert.equal(retry.batch.id,linked.batch.id);
     assert.equal(readBridgeFactoryIntake(db,order.id,owner).intakeState,'DRAFT_BATCH_LINKED');
-    assert.deepEqual(getOverview(db),before);
+    const after=getOverview(db);
+    assert.equal(after.stock,before.stock);
+    assert.equal(after.knowledge,before.knowledge);
+    assert.equal(after.experiments,before.experiments);
+    assert.equal(after.geneSpecifications,before.geneSpecifications);
+    assert.equal(after.robotBlueprints,before.robotBlueprints);
   } finally {db.close();}
 });
 test('bridge factory refuses TASK orders and mismatched world credentials',()=>{

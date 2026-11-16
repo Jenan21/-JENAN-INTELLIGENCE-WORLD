@@ -146,3 +146,35 @@ test('late healthy response cannot close an expired half-open circuit',()=>{
     assert.equal(gate.authorize(B).world,'software');
   }finally{db.close();}
 });
+
+
+test('healthy monitor checks do not erase authenticated abuse evidence in a rate window',()=>{
+  const {db,gate}=fixture({maxRequests:1,tripRateViolations:2});
+  try{
+    gate.authorize(A);
+    assert.throws(()=>gate.authorize(A),/rate limited/);
+    assert.equal(db.prepare("SELECT limit_violations FROM immunity_worlds WHERE world='business'").get().limit_violations,1);
+    assert.equal(gate.recordOutcome('business',true,MONITOR).mode,'ACTIVE');
+    assert.equal(db.prepare("SELECT limit_violations FROM immunity_worlds WHERE world='business'").get().limit_violations,1);
+    assert.throws(()=>gate.authorize(A),/rate limited/);
+    assert.equal(gate.inspect('business',OWNER).mode,'QUARANTINED');
+    assert.equal(gate.authorize(B).world,'software');
+  }finally{db.close();}
+});
+test('recovery approval demands separate probe evidence and rejects replayed successful probes',()=>{
+  const {db,gate}=fixture();
+  try{
+    gate.quarantine('business','OWNER_ISOLATION','incident-rx',OWNER);
+    gate.stageRecovery('business',A2,{
+      cleanWorkload:true,securityScan:true,storageIntegrity:true,credentialsRotated:true,
+    },'rebuild-evidence-rx',OWNER);
+    assert.equal(gate.recordRecoveryProbe('business',true,'readiness-1',MONITOR).healthyProbes,1);
+    assert.throws(()=>gate.recordRecoveryProbe('business',true,'readiness-1',MONITOR),/Distinct probe evidence required/);
+    assert.throws(()=>gate.attestRecovery('business','review-before-probes',REVIEWER),/probes incomplete/);
+    assert.equal(gate.recordRecoveryProbe('business',true,'readiness-2',MONITOR).healthyProbes,2);
+    assert.throws(()=>gate.recordRecoveryProbe('business',true,'readiness-3',MONITOR),/already complete/);
+    assert.equal(gate.attestRecovery('business','review-rx',REVIEWER).attested,true);
+    assert.equal(gate.approveRecovery('business',OWNER).mode,'ACTIVE');
+    assert.equal(gate.authorize(A2).world,'business');
+  }finally{db.close();}
+});

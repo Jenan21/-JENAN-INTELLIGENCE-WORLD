@@ -18,6 +18,30 @@ export function fallbackSigningMessage({world,service,version,classification,iss
   // V2 deliberately rejects old V1 snapshot signatures.
   return JSON.stringify(['JENAN_FALLBACK_V2',world,service,version,classification,issuedAt,expiresAt,checksum]);
 }
+const unsafeKeys=new Set(['__proto__','prototype','constructor']);
+function validateAndFreezePayload(root){
+  let nodes=0;
+  const visit=(value,depth)=>{
+    if(++nodes>20_000||depth>24)reject();
+    if(value===null||typeof value==='string'||typeof value==='boolean')return value;
+    if(typeof value==='number'){if(!Number.isFinite(value))reject();return value;}
+    if(Array.isArray(value)){
+      if(value.length>10_000)reject();
+      for(const item of value)visit(item,depth+1);
+      return Object.freeze(value);
+    }
+    if(!value||typeof value!=='object'||Object.getPrototypeOf(value)!==Object.prototype)reject();
+    const entries=Object.entries(value);
+    if(entries.length>2000)reject();
+    for(const [key,item] of entries){
+      if(unsafeKeys.has(key)||key.length>256)reject();
+      visit(item,depth+1);
+    }
+    return Object.freeze(value);
+  };
+  return visit(root,0);
+}
+
 export function verifyReadOnlyFallback({
   snapshot,publicKey,principal,service,assertActive,at=Date.now(),maxAgeMs=15*60_000,
 }={}){
@@ -54,10 +78,11 @@ export function verifyReadOnlyFallback({
   let payload;
   try{payload=JSON.parse(snapshot.payloadJson);}catch{reject();}
   if(!payload||typeof payload!=='object'||Array.isArray(payload))reject();
+  const verifiedPayload=validateAndFreezePayload(payload);
   return Object.freeze({
     world:principal.world,service,version:snapshot.version,
     issuedAt:snapshot.issuedAt,expiresAt:snapshot.expiresAt,
-    payload,source:'SIGNED_READ_ONLY_FALLBACK',writesPermitted:false,
+    payload:verifiedPayload,source:'SIGNED_READ_ONLY_FALLBACK',writesPermitted:false,
     robotExecutionPermitted:false,
   });
 }

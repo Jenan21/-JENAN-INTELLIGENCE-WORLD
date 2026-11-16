@@ -165,6 +165,8 @@ export function reviewCentralKnowledgeVersion(db,versionId,decision,actor){
     if (decision==='APPROVED' && version.evidence_status!=='VERIFIED')
       throw new DomainError('Only verified knowledge can be published',409);
     const source=getSource(db,version.source_id);
+    if (decision==='APPROVED' && version.version_no <= source.current_version)
+      throw new DomainError('Cannot publish a stale knowledge version',409);
     if (!dataCenterVersionChecksumMatches(parts(source,version),version.checksum))
       throw new DomainError('Knowledge checksum mismatch',409);
     const when=decision==='APPROVED'?iso():null;
@@ -193,7 +195,8 @@ export function assignCertifiedRobotMission(db,input,actor){
 export function grantCertifiedRobotKnowledge(db,input,actor){
   owner(actor);
   const source=getSource(db,txt(input?.sourceId,'sourceId'));
-  if (!source.allow_retrieval || source.current_version===0) throw new DomainError('Source not approved for retrieval',409);
+  if (!source.allow_retrieval || source.current_version===0 || source.license_class==='RESTRICTED')
+    throw new DomainError('Source not approved for retrieval',409);
   const profileId=txt(input?.profileId,'profileId');
   const mission=txt(input?.mission,'mission',140);
   const p=academyProfile(db,profileId);
@@ -237,7 +240,7 @@ export function retrieveCertifiedRobotKnowledge(db,input,at=new Date()){
   const results=[];
   for(const grant of grants){
     const source=getSource(db,grant.source_id);
-    if (!source.allow_retrieval || source.specialty!==p.specialization ||
+    if (!source.allow_retrieval || source.license_class==='RESTRICTED' || source.specialty!==p.specialization ||
       (source.scope==='WORLD'&&source.owner_world!==p.world)) continue;
     const versions=query(db,'SELECT * FROM central_knowledge_versions WHERE source_id=? AND state=?',
       source.id,'APPROVED').filter(v=>v.version_no===source.current_version &&

@@ -234,6 +234,11 @@ export function retrieveCertifiedRobotKnowledge(db,input,at=new Date()){
   const profileId=txt(input?.profileId,'profileId');
   const mission=txt(input?.mission,'mission',140);
   const p=academyProfile(db,profileId);
+  const principal=input?.principal;
+  // Must be a verified identity from a server-side authenticated robot gateway, not an arbitrary profile reference.
+  if (!principal || principal.kind!=='ROBOT' || principal.profileId!==profileId ||
+      principal.world!==p.world || principal.mission!==mission)
+    throw new DomainError('Verified robot principal required',403);
   if (p.mission && p.mission!==mission) throw new DomainError('Candidate mission differs',403);
   if (!q(db,'SELECT 1 AS ok FROM central_robot_missions WHERE profile_id=? AND mission=? AND world=? AND revoked_at IS NULL',
     profileId,mission,p.world)) throw new DomainError('Mission assignment missing',403);

@@ -5,7 +5,7 @@
  * The public key must be pinned by the operator, not sent alongside the
  * untrusted snapshot. This module performs ZERO network I/O or write failover.
  */
-import {createHash,createPublicKey,verify as verifySignature,timingSafeEqual} from 'node:crypto';
+import {createHash,createPublicKey,KeyObject,verify as verifySignature,timingSafeEqual} from 'node:crypto';
 import {DomainError} from '../core.mjs';
 
 const token=/^[a-z][a-z0-9_-]{1,69}$/;
@@ -46,8 +46,8 @@ export function verifyReadOnlyFallback({
     reject();
   const message=fallbackSigningMessage(snapshot);
   try{
-    const trustedKey=createPublicKey(publicKey);
-    if(trustedKey.asymmetricKeyType!=='ed25519')reject();
+    const trustedKey=publicKey instanceof KeyObject?publicKey:createPublicKey(publicKey);
+    if(trustedKey.type!=='public'||trustedKey.asymmetricKeyType!=='ed25519')reject();
     if(!verifySignature(null,Buffer.from(message),trustedKey,Buffer.from(snapshot.signature,'base64')))
       reject();
   }catch{reject();}

@@ -96,7 +96,7 @@ export function registerAvailableModel(db,input,actor){
     const existing=get(db,'SELECT id FROM model_catalog WHERE provider=? AND model_key=?',provider,modelKey);
     if(existing)throw new DomainError('Model already registered',409);
     const id=randomUUID();
-    run(db,'INSERT INTO model_catalog VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+    run(db,'INSERT INTO model_catalog VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
       id,provider,modelKey,displayName,'DISABLED',0,JSON.stringify(capabilities),qualityScore,
       averageLatencyMs,inputCost,outputCost,now());
     audit(db,actor,'model.registered',id);

@@ -1,0 +1,692 @@
+{
+  "schemaVersion": "1.0",
+  "registrationStatus": "GITHUB_PROVISIONAL_INVENTORY_NOT_IMPORTED_TO_LIVE_DOCUMENT_CENTER",
+  "ownershipStatus": "UNVERIFIED_CLAIM_NOT_LEGAL_CONCLUSION",
+  "sourceBranch": "feature/robot-workforce-training-v1",
+  "artifacts": [
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:config/workforce/competency-paths.v1.json",
+      "kind": "DOCUMENTATION",
+      "world": "intelligence",
+      "title": "JENAN PRO | config/workforce/competency-paths.v1.json",
+      "specialty": "WORKFORCE_TRAINING",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/config/workforce/competency-paths.v1.json",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:docs/BRIDGE_FACTORY_CONTRACT_AR.md",
+      "kind": "DOCUMENTATION",
+      "world": "intelligence",
+      "title": "JENAN PRO | docs/BRIDGE_FACTORY_CONTRACT_AR.md",
+      "specialty": "ENGINEERING_DOCUMENTATION",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/docs/BRIDGE_FACTORY_CONTRACT_AR.md",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:docs/MIGRATION_WAVE1_AR.md",
+      "kind": "DOCUMENTATION",
+      "world": "intelligence",
+      "title": "JENAN PRO | docs/MIGRATION_WAVE1_AR.md",
+      "specialty": "ENGINEERING_DOCUMENTATION",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/docs/MIGRATION_WAVE1_AR.md",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:docs/MIGRATION_WAVE2_AR.md",
+      "kind": "DOCUMENTATION",
+      "world": "intelligence",
+      "title": "JENAN PRO | docs/MIGRATION_WAVE2_AR.md",
+      "specialty": "ENGINEERING_DOCUMENTATION",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/docs/MIGRATION_WAVE2_AR.md",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:docs/WORKFORCE_37_TRAINING_AR.md",
+      "kind": "DOCUMENTATION",
+      "world": "intelligence",
+      "title": "JENAN PRO | docs/WORKFORCE_37_TRAINING_AR.md",
+      "specialty": "ENGINEERING_DOCUMENTATION",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/docs/WORKFORCE_37_TRAINING_AR.md",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:src/academy/assessment-policy.mjs",
+      "kind": "ENGINE_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | src/academy/assessment-policy.mjs",
+      "specialty": "ACADEMY",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/src/academy/assessment-policy.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:src/academy/certification-policy.mjs",
+      "kind": "ENGINE_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | src/academy/certification-policy.mjs",
+      "specialty": "ACADEMY",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/src/academy/certification-policy.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:src/academy/curriculum.mjs",
+      "kind": "ENGINE_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | src/academy/curriculum.mjs",
+      "specialty": "ACADEMY",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/src/academy/curriculum.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:src/academy/queue.mjs",
+      "kind": "ENGINE_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | src/academy/queue.mjs",
+      "specialty": "ACADEMY",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/src/academy/queue.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:src/academy/registry.mjs",
+      "kind": "ENGINE_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | src/academy/registry.mjs",
+      "specialty": "ACADEMY",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/src/academy/registry.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:src/academy/workforce-upskilling.mjs",
+      "kind": "ENGINE_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | src/academy/workforce-upskilling.mjs",
+      "specialty": "ACADEMY",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/src/academy/workforce-upskilling.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:src/documents/center.mjs",
+      "kind": "ENGINE_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | src/documents/center.mjs",
+      "specialty": "DOCUMENT_CENTER",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/src/documents/center.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:src/factory/bridge-intake.mjs",
+      "kind": "FACTORY_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | src/factory/bridge-intake.mjs",
+      "specialty": "ROBOT_FACTORY",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/src/factory/bridge-intake.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:src/factory/governance.mjs",
+      "kind": "FACTORY_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | src/factory/governance.mjs",
+      "specialty": "ROBOT_FACTORY",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/src/factory/governance.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:src/factory/index.mjs",
+      "kind": "FACTORY_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | src/factory/index.mjs",
+      "specialty": "ROBOT_FACTORY",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/src/factory/index.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:src/factory/production-plan.mjs",
+      "kind": "FACTORY_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | src/factory/production-plan.mjs",
+      "specialty": "ROBOT_FACTORY",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/src/factory/production-plan.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:src/factory/production-service.mjs",
+      "kind": "FACTORY_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | src/factory/production-service.mjs",
+      "specialty": "ROBOT_FACTORY",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/src/factory/production-service.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:src/knowledge/code-point.mjs",
+      "kind": "ENGINE_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | src/knowledge/code-point.mjs",
+      "specialty": "KNOWLEDGE_CENTER",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/src/knowledge/code-point.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:src/knowledge/registry.mjs",
+      "kind": "ENGINE_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | src/knowledge/registry.mjs",
+      "specialty": "KNOWLEDGE_CENTER",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/src/knowledge/registry.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:src/knowledge/version-checksum.mjs",
+      "kind": "ENGINE_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | src/knowledge/version-checksum.mjs",
+      "specialty": "KNOWLEDGE_CENTER",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/src/knowledge/version-checksum.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:src/knowledge/version-selection.mjs",
+      "kind": "ENGINE_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | src/knowledge/version-selection.mjs",
+      "specialty": "KNOWLEDGE_CENTER",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/src/knowledge/version-selection.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:src/models/routing.mjs",
+      "kind": "ENGINE_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | src/models/routing.mjs",
+      "specialty": "MODEL_ROUTING",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/src/models/routing.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:tests/academy-curriculum.test.mjs",
+      "kind": "CODE_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | tests/academy-curriculum.test.mjs",
+      "specialty": "QA_TEST_SOURCE",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/tests/academy-curriculum.test.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:tests/academy-exam-config.test.mjs",
+      "kind": "CODE_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | tests/academy-exam-config.test.mjs",
+      "specialty": "QA_TEST_SOURCE",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/tests/academy-exam-config.test.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:tests/academy-queue.test.mjs",
+      "kind": "CODE_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | tests/academy-queue.test.mjs",
+      "specialty": "QA_TEST_SOURCE",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/tests/academy-queue.test.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:tests/bridge-factory-intake.test.mjs",
+      "kind": "CODE_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | tests/bridge-factory-intake.test.mjs",
+      "specialty": "QA_TEST_SOURCE",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/tests/bridge-factory-intake.test.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:tests/central-migration.test.mjs",
+      "kind": "CODE_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | tests/central-migration.test.mjs",
+      "specialty": "QA_TEST_SOURCE",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/tests/central-migration.test.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:tests/certificate-expiry.test.mjs",
+      "kind": "CODE_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | tests/certificate-expiry.test.mjs",
+      "specialty": "QA_TEST_SOURCE",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/tests/certificate-expiry.test.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:tests/certification-policy.test.mjs",
+      "kind": "CODE_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | tests/certification-policy.test.mjs",
+      "specialty": "QA_TEST_SOURCE",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/tests/certification-policy.test.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:tests/factory-init.test.mjs",
+      "kind": "CODE_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | tests/factory-init.test.mjs",
+      "specialty": "QA_TEST_SOURCE",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/tests/factory-init.test.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:tests/factory-production.test.mjs",
+      "kind": "CODE_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | tests/factory-production.test.mjs",
+      "specialty": "QA_TEST_SOURCE",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/tests/factory-production.test.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:tests/migrated-core.test.mjs",
+      "kind": "CODE_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | tests/migrated-core.test.mjs",
+      "specialty": "QA_TEST_SOURCE",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/tests/migrated-core.test.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:tests/model-routing.test.mjs",
+      "kind": "CODE_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | tests/model-routing.test.mjs",
+      "specialty": "QA_TEST_SOURCE",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/tests/model-routing.test.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence:tests/workforce-upskilling.test.mjs",
+      "kind": "CODE_CHANGE",
+      "world": "intelligence",
+      "title": "JENAN PRO | tests/workforce-upskilling.test.mjs",
+      "specialty": "QA_TEST_SOURCE",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/blob/feature/robot-workforce-training-v1/tests/workforce-upskilling.test.mjs",
+      "evidenceReference": "GitHub source history and branch changes; SHA-256 and contributor validation pending",
+      "summary": "Version-controlled source added or updated on feature branch; neither ownership, runtime validation nor deployment are asserted.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:business-pr-105",
+      "kind": "CODE_CHANGE",
+      "world": "business",
+      "title": "Secure owner portal and Business bridge draft PR #105",
+      "specialty": "SECURE_BRIDGE",
+      "sourceReference": "https://github.com/Jenan21/jenanbiz1-git/pull/105",
+      "evidenceReference": "GitHub Draft PR metadata and commit history",
+      "summary": "Draft pull request under review; no main-branch merge or deployment verified.",
+      "repository": "Jenan21/jenanbiz1-git"
+    },
+    {
+      "authorId": "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION",
+      "contributors": [
+        "JENAN_PRO_CONTRIBUTORS_PENDING_VERIFICATION"
+      ],
+      "rightsBasis": "UNDETERMINED",
+      "rightsClaimant": "JENAN PRO — ownership claim awaiting legal and licensing review",
+      "aiContribution": "AI_ASSISTED",
+      "thirdPartyDependencies": [],
+      "idempotencyKey": "historical:intelligence-pr-1",
+      "kind": "CODE_CHANGE",
+      "world": "intelligence",
+      "title": "Private Intelligence World bridge draft PR #1",
+      "specialty": "SECURE_BRIDGE",
+      "sourceReference": "https://github.com/Jenan21/-JENAN-INTELLIGENCE-WORLD/pull/1",
+      "evidenceReference": "GitHub Draft PR metadata and commit history",
+      "summary": "Draft pull request under review; no main-branch merge or deployment verified.",
+      "repository": "Jenan21/-JENAN-INTELLIGENCE-WORLD"
+    }
+  ]
+}

@@ -48,7 +48,7 @@ test('academy course/lesson review and evidence are human-controlled and indepen
       content:'Y',sourceReference:'ref'},regular),/authorization/);
   }finally{db.close();}
 });
-test('academy's local lab evidence is reviewed manually and never runs a provider',()=>{
+test("academy's local lab evidence is reviewed manually and never runs a provider",()=>{
   const {db,course,profile}=setup();
   try{
     const lab=createAcademyLab(db,{courseId:course.id,title:'Sales workshop',

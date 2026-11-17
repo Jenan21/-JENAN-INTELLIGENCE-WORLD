@@ -48,7 +48,7 @@ export async function checkOwnerEntry({ baseUrl = 'http://127.0.0.1:4317/', owne
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  checkOwnerEntry({ baseUrl: process.env.JENAN_LOCAL_URL, ownerSecret: process.env.JENAN_OWNER_SECRET })
+  checkOwnerEntry({ baseUrl: process.env.JENAN_LOCAL_URL || 'http://127.0.0.1:4317/', ownerSecret: process.env.JENAN_OWNER_SECRET })
     .then(result => console.log(JSON.stringify(result, null, 2)))
     .catch(error => { console.error('Owner entry check failed:', error.message); process.exitCode = 1; });
 }

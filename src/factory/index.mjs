@@ -54,6 +54,7 @@ export function privateFactorySnapshot(db) {
     informationCenterInbox: count('central_information_intake'),
     geneticPilotCandidates: count('genetic_pilot_candidates'),
     geneticSandboxExecutions: count('genetic_pilot_experiments'),
+    geneticCertificationCases: count('genetic_pilot_certification_cases'),
     reviewedLocalGeneBindings: db.prepare("SELECT COUNT(*) AS n FROM genetic_skill_bindings WHERE review_state='VERIFIED'").get().n,
     executableRobotsProducedByThisFactory: 0,
     automaticTasksStarted: 0,

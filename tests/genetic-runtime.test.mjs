@@ -102,15 +102,23 @@ test('academy certification plus actual passing sandbox evidence is required for
     bind(db,'gene-a','TEXT_METRICS');
     const pilot=candidate(db);
     const profileId=academy(db);
-    assert.throws(()=>factory.qualifyCandidateWithAcademy(db,pilot.id,{academyProfileId:profileId},owner),/PASSING_SANDBOX_EVIDENCE_REQUIRED/);
+    assert.throws(()=>factory.qualifyCandidateWithAcademy(db,pilot.id,{academyProfileId:profileId},owner),/CERTIFICATION_SUITE_REQUIRED/);
     const bad=factory.runSandboxExperiment(db,pilot.id,{caseId:'wrong',skill:'TEXT_METRICS',payload:{text:'one two'},expectedOutput:{characters:3}},evaluator);
     assert.equal(bad.passed,false);
-    assert.throws(()=>factory.qualifyCandidateWithAcademy(db,pilot.id,{academyProfileId:profileId},owner),/PASSING_SANDBOX_EVIDENCE_REQUIRED/);
+    assert.throws(()=>factory.qualifyCandidateWithAcademy(db,pilot.id,{academyProfileId:profileId},owner),/CERTIFICATION_SUITE_REQUIRED/);
     const correct=factory.runSandboxExperiment(db,pilot.id,{caseId:'correct',skill:'TEXT_METRICS',payload:{text:'one two'},expectedOutput:{characters:7,tokens:2,nonempty:true}},evaluator);
     assert.equal(correct.passed,true);
+    // User-supplied expectations can never qualify a candidate.
+    assert.throws(()=>factory.qualifyCandidateWithAcademy(db,pilot.id,{academyProfileId:profileId},owner),/CERTIFICATION_SUITE_REQUIRED/);
+    const suite=factory.runCertificationSuite(db,pilot.id,'TEXT_METRICS',evaluator);
+    assert.equal(suite.allPassed,true);
+    assert.equal(suite.total,3);
     const q=factory.qualifyCandidateWithAcademy(db,pilot.id,{academyProfileId:profileId},owner);
     assert.equal(q.state,'PILOT_ELIGIBLE_NOT_ACTIVATED');
     assert.equal(q.productionActivated,false);
+    const readiness=factory.inspectPilotReadiness(db,pilot.id,owner);
+    assert.deepEqual(readiness.skills,['TEXT_METRICS']);
+    assert.equal(readiness.usableInProduction,false);
     assert.equal(factory.pilotSnapshot(db,owner).productionRobotsCreated,0);
     assert.throws(()=>factory.runSandboxExperiment(db,pilot.id,{caseId:'too-late',skill:'TEXT_METRICS',payload:{text:'x'}},evaluator),/SANDBOX_STAGE_CLOSED/);
   }finally{db.close()}
@@ -155,5 +163,80 @@ test('owner emergency revocation prevents future sandbox execution for compiled 
     assert.equal(revoked.state,'REJECTED');
     assert.throws(()=>factory.runSandboxExperiment(db,pilot.id,{caseId:'after',skill:'TEXT_METRICS',payload:{text:'ok'}},evaluator),/GENE_CAPABILITY_REVOKED/);
     assert.equal(factory.pilotSnapshot(db,owner).sandboxExecutions,1);
+  }finally{db.close()}
+});
+
+test('hard-coded qualification suite cannot be fabricated by an operator supplying expected output',()=>{
+  const db=setup();
+  try {
+    bind(db,'gene-a','TEXT_METRICS');
+    const pilot=candidate(db);const profileId=academy(db);
+    for(let i=0;i<4;i++){
+      const payload={text:'fake evidence '+i};
+      factory.runSandboxExperiment(db,pilot.id,{caseId:'fake-'+i,skill:'TEXT_METRICS',payload,
+        expectedOutput:executeLocalPilotSkill('TEXT_METRICS',payload)},evaluator);
+    }
+    assert.throws(()=>factory.qualifyCandidateWithAcademy(db,pilot.id,{academyProfileId:profileId},owner),/CERTIFICATION_SUITE_REQUIRED/);
+    assert.throws(()=>factory.runCertificationSuite(db,pilot.id,'TEXT_METRICS',owner),/UNAUTHORIZED_ACTOR/);
+    const result=factory.runCertificationSuite(db,pilot.id,'TEXT_METRICS',evaluator);
+    assert.equal(result.passed,3);
+    assert.throws(()=>factory.runCertificationSuite(db,pilot.id,'TEXT_METRICS',evaluator),/SUITE_ALREADY_RECORDED/);
+    const q=factory.qualifyCandidateWithAcademy(db,pilot.id,{academyProfileId:profileId},owner);
+    assert.equal(q.state,'PILOT_ELIGIBLE_NOT_ACTIVATED');
+  }finally{db.close()}
+});
+
+test('multi-skill candidate needs independently evaluated suite for every capability',()=>{
+  const db=setup();
+  try {
+    bind(db,'gene-a','TEXT_METRICS');bind(db,'gene-b','KEYWORD_MATCH');bind(db,'gene-c','STRUCTURED_FIELD_CHECK');
+    const pilot=candidate(db,['gene-a','gene-b','gene-c']);
+    const profileId=academy(db);
+    factory.runCertificationSuite(db,pilot.id,'TEXT_METRICS',evaluator);
+    factory.runCertificationSuite(db,pilot.id,'KEYWORD_MATCH',evaluator);
+    assert.throws(()=>factory.qualifyCandidateWithAcademy(db,pilot.id,{academyProfileId:profileId},owner),/CERTIFICATION_SUITE_REQUIRED/);
+    const third=factory.runCertificationSuite(db,pilot.id,'STRUCTURED_FIELD_CHECK',evaluator);
+    assert.equal(third.allPassed,true);
+    const result=factory.qualifyCandidateWithAcademy(db,pilot.id,{academyProfileId:profileId},owner);
+    assert.equal(result.productionActivated,false);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM genetic_pilot_certification_cases').get().n,9);
+  }finally{db.close()}
+});
+
+test('tampering with test evidence is detected before qualification',()=>{
+  const db=setup();
+  try {
+    bind(db,'gene-a','TEXT_METRICS');
+    const pilot=candidate(db);const profileId=academy(db);
+    factory.runCertificationSuite(db,pilot.id,'TEXT_METRICS',evaluator);
+    db.prepare('UPDATE genetic_pilot_certification_cases SET actual_digest=? WHERE candidate_id=? AND case_id=?')
+      .run('0'.repeat(64),pilot.id,'arabic-unicode');
+    assert.throws(()=>factory.qualifyCandidateWithAcademy(db,pilot.id,{academyProfileId:profileId},owner),/CERTIFICATION_SUITE_INVALID/);
+  }finally{db.close()}
+});
+
+test('certified pilot remains non-production and loses readiness on gene revocation or expired certificate',()=>{
+  const db=setup();
+  try {
+    bind(db,'gene-a','TEXT_METRICS');
+    const pilot=candidate(db);const profileId=academy(db);
+    factory.runCertificationSuite(db,pilot.id,'TEXT_METRICS',evaluator);
+    factory.qualifyCandidateWithAcademy(db,pilot.id,{academyProfileId:profileId},owner);
+    assert.equal(factory.inspectPilotReadiness(db,pilot.id,owner).usableInProduction,false);
+    db.prepare('UPDATE academy_certifications SET expires_at=? WHERE profile_id=?').run('2000-01-01T00:00:00Z',profileId);
+    assert.throws(()=>factory.inspectPilotReadiness(db,pilot.id,owner),/ACADEMY_CERTIFICATION_REQUIRED/);
+    db.prepare('UPDATE academy_certifications SET expires_at=? WHERE profile_id=?').run('2999-01-01T00:00:00Z',profileId);
+    factory.revokeGeneSkill(db,'gene-a','emergency revocation',owner);
+    assert.throws(()=>factory.inspectPilotReadiness(db,pilot.id,owner),/GENE_CAPABILITY_REVOKED/);
+  }finally{db.close()}
+});
+
+test('pilot qualification refuses evaluation from the approver itself even if row was altered',()=>{
+  const db=setup();
+  try {
+    bind(db,'gene-a','TEXT_METRICS');const pilot=candidate(db);const profileId=academy(db);
+    factory.runCertificationSuite(db,pilot.id,'TEXT_METRICS',evaluator);
+    db.prepare('UPDATE genetic_pilot_certification_cases SET evaluated_by=? WHERE candidate_id=?').run(owner.id,pilot.id);
+    assert.throws(()=>factory.qualifyCandidateWithAcademy(db,pilot.id,{academyProfileId:profileId},owner),/CERTIFICATION_SUITE_INVALID/);
   }finally{db.close()}
 });

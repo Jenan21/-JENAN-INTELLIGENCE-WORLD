@@ -10,6 +10,7 @@
  * by a trusted application layer before supplying `actor`.
  */
 import { createHash, randomUUID } from 'node:crypto';
+import { LOCAL_CERTIFICATION_CASES, GENETIC_CERTIFICATION_SUITE_VERSION } from './genetic-certification-suite.mjs';
 
 export class GeneticRuntimeError extends Error {
   constructor(code, status = 400) {
@@ -78,6 +79,17 @@ export function ensureGeneticRuntimeSchema(db) {
       FOREIGN KEY(candidate_id) REFERENCES genetic_pilot_candidates(id)
     );
     CREATE INDEX IF NOT EXISTS idx_genetic_pilot_experiments ON genetic_pilot_experiments(candidate_id,skill,created_at);
+    CREATE TABLE IF NOT EXISTS genetic_pilot_certification_cases (
+      candidate_id TEXT NOT NULL, skill TEXT NOT NULL,
+      suite_version TEXT NOT NULL, suite_digest TEXT NOT NULL,
+      case_id TEXT NOT NULL, case_digest TEXT NOT NULL,
+      expected_digest TEXT NOT NULL, actual_digest TEXT NOT NULL,
+      passed INTEGER NOT NULL CHECK(passed IN (0,1)),
+      evaluated_by TEXT NOT NULL, evaluated_at TEXT NOT NULL,
+      PRIMARY KEY(candidate_id,skill,suite_version,case_id),
+      FOREIGN KEY(candidate_id) REFERENCES genetic_pilot_candidates(id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_genetic_pilot_suite ON genetic_pilot_certification_cases(candidate_id,skill,passed);
     CREATE TABLE IF NOT EXISTS genetic_runtime_audit (
       id TEXT PRIMARY KEY, actor_id TEXT NOT NULL, action TEXT NOT NULL,
       entity_id TEXT NOT NULL, metadata TEXT NOT NULL, created_at TEXT NOT NULL
@@ -256,6 +268,95 @@ export function createGeneticPilotFactory(catalog) {
     });
   }
 
+  /**
+   * Run a fixed, reviewed test suite, separate from experiments with caller-supplied
+   * expected outputs. Only a trusted evaluator may contribute qualification evidence.
+   * The suite is versioned and immutable at runtime. Never stores raw input text.
+   */
+  function runCertificationSuite(db, candidateId, skill, actor) {
+    person(actor, ['ACADEMY_EVALUATOR']);
+    const requestedSkill = text(skill, 'skill');
+    const cases = LOCAL_CERTIFICATION_CASES[requestedSkill];
+    if (!cases || !Array.isArray(cases) || cases.length < 3) {
+      throw new GeneticRuntimeError('UNKNOWN_CERTIFICATION_SUITE', 404);
+    }
+    return transact(db, () => {
+      const {row,manifest} = candidate(db, candidateId);
+      if (row.state !== 'COMPILED_SANDBOX_ONLY') throw new GeneticRuntimeError('SANDBOX_STAGE_CLOSED',409);
+      verifyCurrentBindings(db, manifest);
+      if (!manifest.capabilities.some(cap => cap.skill === requestedSkill)) {
+        throw new GeneticRuntimeError('SKILL_NOT_IN_CANDIDATE',403);
+      }
+      const version = GENETIC_CERTIFICATION_SUITE_VERSION;
+      const suiteDigest = sha({version,skill:requestedSkill,cases});
+      const previous = query(db, 'SELECT case_id FROM genetic_pilot_certification_cases WHERE candidate_id=? AND skill=? AND suite_version=? LIMIT 1',
+        candidateId, requestedSkill, version);
+      if (previous) throw new GeneticRuntimeError('SUITE_ALREADY_RECORDED',409);
+      let passedCount = 0;
+      for (const vector of cases) {
+        const actual = executeLocalPilotSkill(requestedSkill, vector.input);
+        const expectedDigest=sha(vector.expected), actualDigest=sha(actual);
+        const passed=expectedDigest === actualDigest;
+        if (passed) passedCount++;
+        run(db, `INSERT INTO genetic_pilot_certification_cases
+          (candidate_id,skill,suite_version,suite_digest,case_id,case_digest,expected_digest,actual_digest,passed,evaluated_by,evaluated_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+          candidateId, requestedSkill, version, suiteDigest,
+          vector.caseId, sha(vector), expectedDigest, actualDigest, passed?1:0, actor.id, now());
+      }
+      audit(db,actor,'genetic.certification.suite',candidateId,{skill:requestedSkill,version,total:cases.length,passed:passedCount});
+      return {candidateId,skill:requestedSkill,version,total:cases.length,passed:passedCount,
+        allPassed:passedCount === cases.length, externalModelCalls:0,productionAccess:false};
+    });
+  }
+
+  function validateCertificationSuiteEvidence(db, candidateId, capabilities, approverId) {
+    const skills=[...new Set(capabilities.map(cap=>cap.skill))];
+    for (const skill of skills) {
+      const cases = LOCAL_CERTIFICATION_CASES[skill];
+      if (!cases || cases.length < 3) throw new GeneticRuntimeError('CERTIFICATION_SUITE_NOT_FOUND',409);
+      const suiteDigest=sha({version:GENETIC_CERTIFICATION_SUITE_VERSION,skill,cases});
+      const records=list(db, `SELECT * FROM genetic_pilot_certification_cases
+        WHERE candidate_id=? AND skill=? AND suite_version=?`,
+        candidateId,skill,GENETIC_CERTIFICATION_SUITE_VERSION);
+      if (records.length!==cases.length) throw new GeneticRuntimeError('CERTIFICATION_SUITE_REQUIRED',409);
+      for (const vector of cases) {
+        const item=records.find(record=>record.case_id===vector.caseId);
+        if (!item || !item.passed || item.suite_digest!==suiteDigest ||
+            item.case_digest!==sha(vector) || item.expected_digest!==sha(vector.expected) ||
+            item.actual_digest!==sha(vector.expected) || item.evaluated_by===approverId) {
+          throw new GeneticRuntimeError('CERTIFICATION_SUITE_INVALID',409);
+        }
+      }
+      if (new Set(records.map(item=>item.evaluated_by)).size!==1) {
+        throw new GeneticRuntimeError('CERTIFICATION_SUITE_INVALID',409);
+      }
+    }
+  }
+
+  /** Read-only readiness check; never starts a robot or grants permissions. */
+  function inspectPilotReadiness(db, candidateId, actor) {
+    person(actor, ['SUPER_ADMIN']);
+    const {row,manifest}=candidate(db,candidateId);
+    verifyCurrentBindings(db,manifest);
+    if (row.state!=='PILOT_ELIGIBLE_NOT_ACTIVATED' || !row.academy_profile_id) {
+      throw new GeneticRuntimeError('CANDIDATE_NOT_QUALIFIED',409);
+    }
+    const p=query(db,'SELECT * FROM academy_profiles WHERE id=?',row.academy_profile_id);
+    const c=query(db,'SELECT * FROM academy_certifications WHERE profile_id=?',row.academy_profile_id);
+    if (!p || p.status!=='CERTIFIED' || !c || c.status!=='CERTIFIED' || c.expires_at<=now()) {
+      throw new GeneticRuntimeError('ACADEMY_CERTIFICATION_REQUIRED',403);
+    }
+    if (p.blueprint_id!==row.blueprint_id || p.world!==row.world || p.specialization!==row.specialization) {
+      throw new GeneticRuntimeError('ACADEMY_PROFILE_SCOPE_MISMATCH',403);
+    }
+    validateCertificationSuiteEvidence(db,row.id,manifest.capabilities,row.reviewed_by);
+    return {candidateId:row.id, blueprintId:row.blueprint_id, world:row.world,
+      specialization:row.specialization, skills:[...new Set(manifest.capabilities.map(c=>c.skill))],
+      certifiedUntil:c.expires_at, state:row.state, usableInProduction:false,
+      modelCallsEnabled:false, externalToolsEnabled:false};
+  }
+
   function qualifyCandidateWithAcademy(db, candidateId, input, actor) {
     person(actor, ['SUPER_ADMIN']);
     const profileId = text(input?.academyProfileId, 'academy_profile_id');
@@ -272,11 +373,8 @@ export function createGeneticPilotFactory(catalog) {
         throw new GeneticRuntimeError('ACADEMY_PROFILE_SCOPE_MISMATCH',403);
       }
       if (certificate.reviewer_id === actor.id) throw new GeneticRuntimeError('INDEPENDENT_CERTIFICATION_REQUIRED',403);
-      const total = list(db,'SELECT skill,passed FROM genetic_pilot_experiments WHERE candidate_id=?',candidateId);
-      const required = [...new Set(manifest.capabilities.map(c => c.skill))];
-      if (required.some(skill => !total.some(result => result.skill === skill && result.passed === 1))) {
-        throw new GeneticRuntimeError('PASSING_SANDBOX_EVIDENCE_REQUIRED',409);
-      }
+      // Arbitrary caller-supplied expectedOutput is NOT trusted qualification evidence.
+      validateCertificationSuiteEvidence(db,candidateId,manifest.capabilities,actor.id);
       run(db,'UPDATE genetic_pilot_candidates SET state=?,academy_profile_id=?,reviewed_by=?,updated_at=? WHERE id=?',
         'PILOT_ELIGIBLE_NOT_ACTIVATED',profileId,actor.id,now(),candidateId);
       audit(db,actor,'genetic.pilot.qualified_not_activated',candidateId,{profileId,certificateId:certificate.id});
@@ -294,5 +392,6 @@ export function createGeneticPilotFactory(catalog) {
       externalModelCalls:0, productionRobotsCreated:0};
   }
   return Object.freeze({proposeGeneSkill,reviewGeneSkill,revokeGeneSkill,compilePilotCandidate,
-    runSandboxExperiment,qualifyCandidateWithAcademy,pilotSnapshot});
+    runSandboxExperiment,runCertificationSuite,qualifyCandidateWithAcademy,
+    inspectPilotReadiness,pilotSnapshot});
 }

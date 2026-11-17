@@ -32,3 +32,17 @@ test('checks anonymous denial and authenticated owner overview without triggerin
     ['/api/login', 'POST'], ['/api/admin/overview', 'GET'], ['/api/logout', 'POST'],
   ]);
 });
+
+
+test('uses the local default address when no URL is configured', async () => {
+  const visited = [];
+  const stub = async (url) => {
+    visited.push(String(url));
+    return { status: 503 };
+  };
+  await assert.rejects(
+    checkOwnerEntry({ ownerSecret: 'x'.repeat(40), fetchFn: stub }),
+    /Local owner page unavailable/,
+  );
+  assert.deepEqual(visited, ['http://127.0.0.1:4317/']);
+});

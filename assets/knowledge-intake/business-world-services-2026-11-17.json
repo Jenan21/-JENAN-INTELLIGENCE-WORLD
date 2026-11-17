@@ -1,0 +1,338 @@
+{
+  "schemaVersion": "1.0.0",
+  "packageId": "jenan-pro-business-world-service-knowledge-2026-11-17",
+  "title": "JENAN PRO | حزمة مواصفات الخدمات لإحالتها إلى مركز المعلومات المركزي",
+  "source": "Owner-approved conversational product decisions, 2026-11-17, JENAN PRO Business World",
+  "originWorld": "business",
+  "target": "JENAN INTELLIGENCE WORLD / Central Information Center",
+  "importMode": "REVIEW_ONLY",
+  "state": "CANDIDATE_DRAFT",
+  "ownerApproval": "Product direction approved; not evidence verification or live operational approval",
+  "confidentiality": "INTERNAL_PRODUCT_SPEC_NO_CUSTOMER_RECORDS",
+  "licenseClass": "JENAN_OWNED",
+  "boundaries": {
+    "businessWorldOwns": [
+      "بيانات العملاء وهوياتهم وصلاحياتهم",
+      "الخريطة المكانية ومحركات تحليل السوق والمنافسين ودراسة الجدوى",
+      "محركات فحص المنشأة ونتائجها الأصلية",
+      "السجلات المالية والفواتير والمديونيات والمستحقات وسجلات الموظفين",
+      "سجل الموافقات على العمليات المالية والتشغيلية",
+      "واجهات المستخدم واشتراكاته"
+    ],
+    "intelligenceWorldOwns": [
+      "المعرفة العامة المعتمدة وإصداراتها وتوثيق مصدرها",
+      "تأهيل الروبوتات المتخصصة ومعرفة المهمات المقيدة",
+      "تنسيق طلبات المساعدة والخطط المعتمدة من عالم الأعمال",
+      "مراجعة تقارير الروبوتات وإيداع الخبرة الجديدة بعد تدقيق مستقل"
+    ],
+    "transport": "Private authenticated per-world bridge, task/knowledge references only; no direct DB sharing",
+    "prohibited": [
+      "Auto-publish, auto-execute, auto-pay, auto-negotiate, auto-restructure debt",
+      "Cross-tenant customer-data retrieval",
+      "Public intelligence-world endpoint",
+      "Invented verified figures or misconduct accusations"
+    ]
+  },
+  "sections": [
+    {
+      "id": "map",
+      "name": "الخريطة المكانية",
+      "status": "OWNER_APPROVED",
+      "serviceCount": 3,
+      "services": [
+        {
+          "id": "competitors",
+          "name": "تحليل المنافسين",
+          "purpose": "تحديد المنافسين والموقع والانتشار ونقاط القوة والضعف والمقارنة والخبرة التنافسية"
+        },
+        {
+          "id": "market",
+          "name": "تحليل السوق",
+          "purpose": "العملاء والطلب والقوة الشرائية والموقع والفجوات والفرص والتوقعات مع توضيح درجة اليقين"
+        },
+        {
+          "id": "feasibility",
+          "name": "دراسات الجدوى",
+          "purpose": "الجدوى السوقية والمالية والتشغيلية والفنية والمخاطر وتوصية قرار مشروطة"
+        }
+      ],
+      "rule": "لا تضاف خدمات خريطة جديدة الآن؛ اكتمال الاختبارات وتشغيل المحركات وإقفال الخريطة أولوية. التوسع الجغرافي مؤجل."
+    },
+    {
+      "id": "secrets",
+      "name": "جنان تكشف خبايا منشأتك",
+      "status": "OWNER_APPROVED",
+      "serviceCount": 3,
+      "services": [
+        {
+          "id": "before-financing",
+          "name": "قبل أن تطلب تمويلًا",
+          "purpose": "تشخيص سبب الحاجة للتمويل ومخاطر السيولة قبل طلب تمويل جديد",
+          "selection": {
+            "mode": [
+              "COMPREHENSIVE",
+              "SELECTED_AXES"
+            ],
+            "axes": [
+              "انخفاض المبيعات",
+              "تعثر التحصيل والمديونيات",
+              "تكدس المخزون والمشتريات",
+              "ارتفاع المصروفات",
+              "ضعف هامش الربح",
+              "اختلال التدفق النقدي",
+              "تضخم الالتزامات والديون",
+              "ضعف كفاءة التشغيل"
+            ]
+          },
+          "boundary": "تشخيص مالي متكامل؛ لا يعيد إجراء التدقيق التفصيلي للمشتريات والمبيعات والمخزون المختص بالخدمة الثانية."
+        },
+        {
+          "id": "purchase-sell-stock",
+          "name": "هل كل ما تشتريه يباع؟",
+          "purpose": "فحص موحد يربط المبيعات والمشتريات والمخازن ويكشف الفروقات والهدر والفرع المريض",
+          "selection": {
+            "domains": [
+              "SALES",
+              "PURCHASING",
+              "INVENTORY"
+            ],
+            "domainCount": "ANY_NONEMPTY_SUBSET",
+            "branches": [
+              "SINGLE",
+              "MULTIPLE",
+              "ALL"
+            ],
+            "scope": "ONE_OR_MORE_BRANCHES_OR_ENTIRE_BUSINESS"
+          },
+          "outputs": [
+            "نتائج كل مجال مختار في كل فرع على حدة",
+            "مقارنة الفروع مع مراعاة الحجم والاختلافات التشغيلية",
+            "تقرير إجمالي موحد دون مضاعفة احتساب الفروقات",
+            "كشف الفرع المريض نتيجة تحليلية داخل الخدمة، وليست خدمة مدفوعة مستقلة"
+          ],
+          "controls": [
+            "إثبات فرق الكميات أو القيم بالمستندات",
+            "التحقق من الشحنات المعلقة والمرتجعات والتحويلات",
+            "عدم اتهام موظف أو مورد دون أدلة كافية"
+          ]
+        },
+        {
+          "id": "operational-productivity",
+          "name": "أين يتعطّل العمل في منشأتك؟",
+          "headline": "تدفع رواتب ومصاريف تشغيلية كل يوم… لكن هل تحصل على الإنتاجية التي تدفع مقابلها؟",
+          "purpose": "تشخيص الهدر التشغيلي والإداري وضعف الإنتاجية ونقاط اختناق تنفيذ العمل",
+          "axes": [
+            "إنتاجية الموظفين وفرق العمل",
+            "تأخر الإجراءات والموافقات",
+            "تعطل المعدات والأنظمة",
+            "توزيع المهام والمسؤوليات",
+            "ازدواجية العمل وتكرار الإجراءات",
+            "تأخر تنفيذ الخدمات وتسليم الأعمال",
+            "التنسيق بين الإدارات",
+            "كفاءة الموارد وساعات التشغيل"
+          ],
+          "selection": {
+            "mode": [
+              "COMPREHENSIVE",
+              "SELECTED_AXES"
+            ],
+            "branches": [
+              "SINGLE",
+              "MULTIPLE",
+              "ALL"
+            ]
+          },
+          "controls": [
+            "لا تقاس إنتاجية الموظف بمعزل عن طبيعة عمله وموارده",
+            "لا استنتاج شخصي أو جزائي دون تحقق بشري"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "improve",
+      "name": "جنان ترتقي بمنشأتك",
+      "status": "OWNER_APPROVED",
+      "serviceCount": 3,
+      "serviceModel": "CONTINUOUS_SUBSCRIPTION_WITH_MEASURABLE_MONTHLY_VALUE",
+      "services": [
+        {
+          "id": "finance-management",
+          "name": "جنان تدير أموالك",
+          "purpose": "إدارة مالية استباقية ومتكاملة، تحافظ على استمرارية المنشأة وقدرتها الشرائية",
+          "responsibilities": [
+            "حصر المديونيات والأقساط والشروط المالية ومواعيدها",
+            "مراقبة مستحقات الموردين ومواعيد السداد",
+            "الرواتب والإيجارات والتأمينات والتجديدات والرسوم والعقود",
+            "المبالغ المطلوب تحصيلها والتدفق النقدي",
+            "إعادة هيكلة وجدولة الديون وفق الإمكانيات والاستحقاقات القادمة",
+            "المشتريات الأساسية وميزانية التشغيل واحتياطي السيولة",
+            "تنبيه مبكر لتعارض المديونيات والمستحقات",
+            "متابعة ما سدد وما تبقى وتحديث السيناريوهات"
+          ],
+          "vitalRule": "عند تعارض دفعة مديونية مع مستحقات أو احتياجات تشغيلية قادمة، لا تُزاد الدفعة ولا تُرهق المنشأة؛ اقترح بدائل إعادة جدولتها وتوزيعها مع احترام الالتزامات القانونية ورضا الدائنين وكلفة التمويل.",
+          "planning": {
+            "weeklyCashFlowHorizonWeeks": 13,
+            "monthlyHorizonMonths": 12,
+            "safeDebtServiceCapacity": "Cash available after legally due obligations, essential operating purchases, payroll and prudent reserve, adjusted for forecast uncertainty"
+          },
+          "controls": [
+            "لا تعديل لعقد أو تاريخ استحقاق دون قبول الطرف المعني",
+            "لا دفع أو حركة أموال أو تفاوض ملزم دون تفويض",
+            "فصل التوقعات عن المبالغ المحققة",
+            "لا ضمان لتوفر إعادة الجدولة أو نجاحها"
+          ]
+        },
+        {
+          "id": "growth",
+          "name": "جنان تنمّي أعمالك",
+          "purpose": "استكشاف فرص تطوير وتوسع مناسبة للمنشأة بناء على تحليل السوق والخريطة المكانية والقدرة المالية",
+          "responsibilities": [
+            "ترشيح فرص واعدة وتحليل المواقع",
+            "خطة التوسع والفروع الجديدة",
+            "منتجات وخدمات جديدة",
+            "رفع الإيرادات والعائد وفق احتياجات العميل",
+            "تقييم الجدوى والمخاطر",
+            "متابعة التنفيذ وقياس النتائج"
+          ],
+          "gate": "لا توصية بتوسع يهدد سداد الرواتب أو المستحقات أو مشتريات التشغيل؛ استشر محرك الإدارة المالية أولًا.",
+          "dependencies": [
+            "map.competitors",
+            "map.market",
+            "map.feasibility",
+            "improve.finance-management"
+          ]
+        },
+        {
+          "id": "remediation",
+          "name": "جنان تعالج خبايا منشأتك",
+          "purpose": "تحويل نتائج قسم الخبايا إلى حلول قابلة للتنفيذ وقياس التعافي ومنع تكرار الخلل",
+          "workflow": [
+            "استلام نتيجة تشخيص محددة مع دليل ومصدر وتاريخ",
+            "التحقق من السبب الجذري وعدم تكرار الفحص أو احتسابه مرتين",
+            "ترتيب حلول بالأولوية والتكلفة والعائد والمخاطر",
+            "خطة إجراء بأدوار ومواعيد وموافقات",
+            "متابعة تنفيذ مصرح به فقط",
+            "مقارنة الأداء قبل وبعد مع درجة الثقة",
+            "مراقبة عودة الخلل وإعادة المعالجة"
+          ],
+          "dependencies": [
+            "secrets.before-financing",
+            "secrets.purchase-sell-stock",
+            "secrets.operational-productivity",
+            "improve.finance-management"
+          ],
+          "controls": [
+            "لا تغيير للبيانات أو المخزون أو الموظفين أو العقود تلقائيًا",
+            "لا اتهام أو إجراء تأديبي مستند إلى اشتباه تحليلي فقط"
+          ]
+        }
+      ],
+      "subscriptionReport": [
+        "ماذا حققت جنان هذا الشهر؟",
+        "وفورات موثقة منفصلة عن المقدرة",
+        "المشكلات المعالجة وما لم يعالج",
+        "الالتزامات والديون الحالية والقادمة",
+        "التدفقات النقدية المتوقعة والمخاطر",
+        "فرص تحسين ونمو مناسبة وخطة الشهر التالي"
+      ]
+    }
+  ],
+  "crossServiceRules": [
+    "فصل التشخيص عن المعالجة وعن النمو: لا بيع للفحص نفسه مرتين",
+    "التحليل متعدد الفروع يقدم نتيجة كل فرع وتقريرًا إجماليًا ومقارنة عادلة",
+    "التقرير المالي ومحرك النمو ومحرك المعالجة يتشاركون تقييم السيولة لتجنب تضارب التوصيات",
+    "إنشاء الموافقات يتم فقط بواسطة مالك المنشأة أو المفوض وفق RBAC والحد المالي والمهمة",
+    "بيانات المنشأة خاصة بها؛ لا تنقل إلى مركز معلومات عام ولا تستخدم لتدريب غير مصرح به",
+    "المركز يستقبل الدروس العامة المرشحة منفصلة عن أي تفاصيل عملاء ويعتمدها مراجع مستقل",
+    "مرجع أي ادعاء بوفرة أو فرق أو فرصة يجب أن يحتوي مصدرًا وتاريخًا وتصنيف درجة الثقة"
+  ],
+  "suggestedHandoffContracts": {
+    "serviceRequest": [
+      "tenantId",
+      "worldId(from authenticated token)",
+      "serviceId",
+      "selectedDomains",
+      "selectedAxes",
+      "branchIds",
+      "consentRef",
+      "dataScope",
+      "requestedAt",
+      "idempotencyKey"
+    ],
+    "diagnosticFinding": [
+      "findingId",
+      "sourceService",
+      "branchId",
+      "evidenceRefs",
+      "metricWindow",
+      "severity",
+      "confidence",
+      "rootCauseStatus",
+      "measuredImpact",
+      "estimatedImpact"
+    ],
+    "remediationPlan": [
+      "findingRefs",
+      "actions",
+      "estimatedCost",
+      "expectedBenefit",
+      "risks",
+      "dependencies",
+      "ownerApprovalRef",
+      "executionState",
+      "validationMetric"
+    ],
+    "financialCalendar": [
+      "obligationId",
+      "category",
+      "dueDate",
+      "amount",
+      "currency",
+      "legalPriority",
+      "creditorTerms",
+      "flexibleOnlyByAgreement",
+      "sourceRef"
+    ],
+    "forecastScenario": [
+      "scenarioId",
+      "forecastHorizon",
+      "incomingCash",
+      "essentialOutflows",
+      "safetyReserve",
+      "debtService",
+      "shortfall",
+      "assumptions",
+      "confidence"
+    ],
+    "growthOpportunity": [
+      "opportunityId",
+      "mapAnalysisRefs",
+      "site",
+      "marketDemand",
+      "competition",
+      "feasibilityRef",
+      "financialCapacityReview",
+      "risk",
+      "recommendation"
+    ]
+  },
+  "evidencePolicy": {
+    "status": "UNVERIFIED_PRODUCT_SPEC_UNTIL_REVIEWED",
+    "provenance": "OWNER_DIRECT_DECISIONS_2026-11-17",
+    "published": false,
+    "autoRetrieval": false
+  },
+  "assets": {
+    "creativeImages": "Promotional images exist in conversation; no verified binary files transferred to this repository in this commit",
+    "requireSeparateApprovedAssetTransfer": true
+  },
+  "implementationStatus": "SPECIFICATION_STAGED_NOT_CONNECTED_TO_LIVE_BUSINESS_DATA",
+  "forbiddenActionsWithoutNewApproval": [
+    "Merge branch",
+    "Publish/deploy",
+    "Run billed CI/AI tools",
+    "Read or migrate production customer data",
+    "Execute financial or operational actions"
+  ]
+}

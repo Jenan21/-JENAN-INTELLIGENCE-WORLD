@@ -14,6 +14,7 @@ import { ensureWorkforceTrainingSchema } from '../academy/workforce-upskilling.m
 import { ensureRobotGovernanceSchema } from './governance.mjs';
 import { ensureDocumentCenterSchema } from '../documents/center.mjs';
 import { ensureGeneticRuntimeSchema } from './genetic-runtime.mjs';
+import { ensurePilotTaskWorkflowSchema } from '../orchestration/pilot-task-workflow.mjs';
 
 export function initializePrivateFactoryStore(db) {
   ensureAcademySchema(db);
@@ -27,6 +28,7 @@ export function initializePrivateFactoryStore(db) {
   ensureRobotGovernanceSchema(db);
   ensureDocumentCenterSchema(db);
   ensureGeneticRuntimeSchema(db);
+  ensurePilotTaskWorkflowSchema(db);
   return Object.freeze({ initialized: true, serverStarted: false, robotsActivated: 0,
     externalModelCalls: 0, automaticTasks: false });
 }
@@ -54,6 +56,7 @@ export function privateFactorySnapshot(db) {
     informationCenterInbox: count('central_information_intake'),
     geneticPilotCandidates: count('genetic_pilot_candidates'),
     geneticSandboxExecutions: count('genetic_pilot_experiments'),
+    pilotTaskRequests: count('pilot_tasks'),
     geneticCertificationCases: count('genetic_pilot_certification_cases'),
     reviewedLocalGeneBindings: db.prepare("SELECT COUNT(*) AS n FROM genetic_skill_bindings WHERE review_state='VERIFIED'").get().n,
     executableRobotsProducedByThisFactory: 0,

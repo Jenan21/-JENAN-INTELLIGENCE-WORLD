@@ -35,7 +35,8 @@ test('random data keys and nonces prevent repeated ciphertext equality',()=>{
 test('modification of ciphertext, tag, wrapped key, iv, or key id fails',()=>{
   const k=ring('key-01',true),value=sealEnvelope({record:'secret'},'world|row',k);
   for(const field of ['ct','wdek','iv']){
-    const copy={...value,[field]:'A'+value[field].slice(1)};
+    const flip=value[field][0]==='A'?'B':'A';
+    const copy={...value,[field]:flip+value[field].slice(1)};
     assert.throws(()=>openEnvelope(copy,'world|row',k),/AUTHENTICATION_FAILED|ENVELOPE_MALFORMED/);
   }
   assert.throws(()=>openEnvelope({...value,kid:'key-02'},'world|row',k),/AUTHENTICATION_FAILED/);

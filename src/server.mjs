@@ -8,6 +8,7 @@ import {
   getOverview, createKnowledge, reviewKnowledge, listKnowledge, knowledgeForRobot,
   proposeExperiment, listExperiments, listAudit,
 } from './core.mjs';
+import {assertApiPreparationLock, prelaunchReadiness, PrelaunchLockedError} from './readiness/prelaunch.mjs';
 
 const MAX_BODY = 120_000;
 const SESSIONS = new Map();
@@ -52,7 +53,7 @@ function send(res, status, data, extra = {}) {
   res.end(payload);
 }
 function fail(res, error) {
-  const status = error instanceof DomainError ? error.status : 500;
+  const status = (error instanceof DomainError || error instanceof PrelaunchLockedError) ? error.status : 500;
   if (status === 500) console.error('Private server error:', error);
   send(res, status, { error: status === 500 ? 'Internal error' : error.message });
 }
@@ -152,6 +153,7 @@ export function createServer(options = {}) {
           name: 'JENAN INTELLIGENCE WORLD', version: '0.2.0-bridge',
           source: 'private-local-engine', observedAt: new Date().toISOString(),
           overview: getOverview(db), recentOrders, recentExperiments,
+          readiness: prelaunchReadiness(),
           components: [
             { key: 'bridge', label: 'جسر الطلبات والعوالم', status: 'PROTOTYPE' },
             { key: 'sales', label: 'المبيعات والتوريد', status: 'PROTOTYPE' },
@@ -169,6 +171,7 @@ export function createServer(options = {}) {
         if (matches.length !== 1) return send(res, 401, { error: 'Unauthorized world' });
         const [world] = matches[0];
         if (req.method === 'POST' && path === '/api/bridge/orders') {
+          assertApiPreparationLock(req.method, path);
           const result = createOrder(db, world, await requestBody(req));
           return send(res, result.created ? 201 : 200, result);
         }
@@ -184,12 +187,14 @@ export function createServer(options = {}) {
       }
       if (!path.startsWith('/api/admin/')) return send(res, 404, { error: 'Route unavailable' });
       if (!ownerRoute(req, res)) return;
+      if (req.method === 'GET' && path === '/api/admin/readiness') return send(res, 200, prelaunchReadiness());
       if (req.method === 'GET' && path === '/api/admin/overview') return send(res, 200, getOverview(db));
       if (req.method === 'GET' && path === '/api/admin/orders') return send(res, 200, listOrders(db));
       if (req.method === 'GET' && path === '/api/admin/knowledge') return send(res, 200, listKnowledge(db));
       if (req.method === 'GET' && path === '/api/admin/experiments') return send(res, 200, listExperiments(db));
       if (req.method === 'GET' && path === '/api/admin/audit') return send(res, 200, listAudit(db));
       if (req.method === 'POST') {
+        assertApiPreparationLock(req.method, path);
         const b = await requestBody(req);
         if (path === '/api/admin/sales/route') return send(res, 200, routeSales(db, b.orderId));
         if (path === '/api/admin/manufacturing/ready') return send(res, 200, manufacturingReady(db, b.orderId));

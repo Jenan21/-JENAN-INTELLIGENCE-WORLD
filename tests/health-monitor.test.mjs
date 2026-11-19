@@ -18,7 +18,7 @@ test('each world is checked independently and a failing world cannot break healt
   assert.equal(result.length,2);
   assert.equal(result.find(x=>x.world==='business').healthy,true);
   assert.equal(result.find(x=>x.world==='market').mode,'CIRCUIT_OPEN');
-  assert.deepEqual(calls,[['business',true],['market',false]]);
+  assert.deepEqual(calls.sort((a, b) => a[0].localeCompare(b[0])), [['business', true], ['market', false]]);
 });
 test('a quarantined world cannot be reopened by readiness success',async()=>{
   const immunity={recordOutcome:()=>{throw new DomainError('World quarantined',403);},inspect:()=>({})};

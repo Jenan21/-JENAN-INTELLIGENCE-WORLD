@@ -46,7 +46,8 @@ test('academy lifecycle is persistent, reviewed and never activates a robot',()=
     assert.equal(getAcademyProfile(db,p.id).status,'CANDIDATE');
     qualify(db,p.id);
     assert.equal(getAcademyProfile(db,p.id).status,'CERTIFICATION_REVIEW');
-    assert.throws(()=>reviewAcademyCertification(db,p.id,examiner),/Independent certification reviewer/);
+    assert.throws(()=>reviewAcademyCertification(db,p.id,examiner),/authorization/);
+    assert.throws(()=>reviewAcademyCertification(db,p.id,{id:examiner.id,role:'ACADEMY_REVIEWER'}),/Independent certification reviewer/);
     const result=reviewAcademyCertification(db,p.id,reviewer);
     assert.equal(result.certified,true);
     assert.equal(result.executable,false);

@@ -1,0 +1,43 @@
+name: Intelligence World Verification
+
+on:
+  push:
+    branches:
+      - main
+      - feature/centralize-knowledge-academy-factory-v1
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: intelligence-verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout reviewed repository code
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '22.16.0'
+          package-manager-cache: false
+      - name: Validate knowledge intake scripts
+        run: |
+          node --check src/knowledge/business-service-intake.mjs
+          node --check scripts/stage-business-knowledge.mjs
+          node --check tests/business-service-intake.test.mjs
+      - name: Run all Node tests
+        run: npm test
+      - name: Verify blueprint catalog
+        run: npm run verify:catalog
+      - name: Confirm intake preview remains read-only
+        run: npm run knowledge:plan

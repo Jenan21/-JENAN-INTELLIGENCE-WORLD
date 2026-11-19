@@ -14,6 +14,8 @@ import { ensureWorkforceTrainingSchema } from '../academy/workforce-upskilling.m
 import { ensureRobotGovernanceSchema } from './governance.mjs';
 import { ensureDocumentCenterSchema } from '../documents/center.mjs';
 import { ensureWorldImmunitySchema } from '../security/world-immunity.mjs';
+import { ensureGeneticRuntimeSchema } from './genetic-runtime.mjs';
+import { ensurePilotTaskWorkflowSchema } from '../orchestration/pilot-task-workflow.mjs';
 
 export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensureAcademySchema(db);
@@ -28,6 +30,8 @@ export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensureDocumentCenterSchema(db);
   // Schema only: no security monitor, HTTP server, model, or worker is launched.
   ensureWorldImmunitySchema(securityDb);
+  ensureGeneticRuntimeSchema(db);
+  ensurePilotTaskWorkflowSchema(db);
   return Object.freeze({ initialized: true, serverStarted: false, robotsActivated: 0,
     externalModelCalls: 0, automaticTasks: false });
 }
@@ -55,6 +59,11 @@ export function privateFactorySnapshot(db,{securityDb=db}={}) {
     informationCenterInbox: count('central_information_intake'),
     protectedWorlds: securityDb.prepare('SELECT COUNT(*) AS n FROM immunity_worlds').get().n,
     quarantinedWorlds: securityDb.prepare("SELECT COUNT(*) AS n FROM immunity_worlds WHERE mode IN ('QUARANTINED','VERIFYING')").get().n,
+    geneticPilotCandidates: count('genetic_pilot_candidates'),
+    geneticSandboxExecutions: count('genetic_pilot_experiments'),
+    pilotTaskRequests: count('pilot_tasks'),
+    geneticCertificationCases: count('genetic_pilot_certification_cases'),
+    reviewedLocalGeneBindings: db.prepare("SELECT COUNT(*) AS n FROM genetic_skill_bindings WHERE review_state='VERIFIED'").get().n,
     executableRobotsProducedByThisFactory: 0,
     automaticTasksStarted: 0,
     externalModelCalls: 0,

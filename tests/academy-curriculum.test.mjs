@@ -38,7 +38,8 @@ test('academy course/lesson review and evidence are human-controlled and indepen
       evidenceReference:'manual-test-01'},evaluator);
     assert.equal(e.executed,false);
     assert.equal(getCurriculumReadiness(db,profile.id).lessonsReady,false);
-    assert.throws(()=>reviewAcademyEvidence(db,profile.id,l.id,'LESSON',evaluator),/Independent/);
+    assert.throws(()=>reviewAcademyEvidence(db,profile.id,l.id,'LESSON',evaluator),/authorization/);
+    assert.throws(()=>reviewAcademyEvidence(db,profile.id,l.id,'LESSON',{id:evaluator.id,role:'ACADEMY_REVIEWER'}),/Independent/);
     reviewAcademyEvidence(db,profile.id,l.id,'LESSON',reviewer);
     const r=getCurriculumReadiness(db,profile.id);
     assert.equal(r.lessonsConfigured,1);

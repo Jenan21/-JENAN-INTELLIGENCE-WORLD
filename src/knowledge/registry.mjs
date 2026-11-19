@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { DomainError } from '../core.mjs';
 import { computeDataCenterVersionChecksum, dataCenterVersionChecksumMatches } from './version-checksum.mjs';
 import { rankVersions } from './version-selection.mjs';
+import { detectSensitiveIdentifiers } from './reference-classifier.mjs';
 
 const q = (db,sql,...args) => db.prepare(sql).get(...args);
 const query = (db,sql,...args) => db.prepare(sql).all(...args);
@@ -123,6 +124,10 @@ export function submitCentralKnowledgeVersion(db,input,actor){
   const source=getSource(db,txt(input?.sourceId,'source ID'));
   const title=txt(input?.title,'title',240);
   const content=txt(input?.content,'content',100000);
+  const screening=detectSensitiveIdentifiers(`${title}\n${content}`);
+  if (screening.blocking.length) {
+    throw new DomainError(`Sensitive identifier blocked: ${screening.blocking.join(', ')}`, 400);
+  }
   const evidenceStatus=input?.evidenceStatus;
   if (!['VERIFIED','ESTIMATED','UNVERIFIED','CONFLICTED'].includes(evidenceStatus))
     throw new DomainError('Invalid evidence classification');

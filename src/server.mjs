@@ -10,12 +10,13 @@ import {
   proposeExperiment, listExperiments, listAudit, recordAudit,
   issueSsoTicket, consumeSsoTicket, createSession, validateSession, revokeSession,
 } from './core.mjs';
-import {initializePrivateFactoryStore} from './factory/index.mjs';
+import {initializePrivateFactoryStore, privateFactorySnapshot} from './factory/index.mjs';
 import {stageAuthenticatedRobotOrder} from './factory/bridge-intake.mjs';
 import {createWorldImmunity} from './security/world-immunity.mjs';
 import {createControlAuthority} from './security/control-authority.mjs';
 import {openImmunityStore} from './security/immunity-store.mjs';
 import {createWorldGatewayAdmission} from './security/gateway-admission.mjs';
+import {assertApiPreparationLock, prelaunchReadiness, PrelaunchLockedError} from './readiness/prelaunch.mjs';
 
 const MAX_BODY = 120_000;
 const BASE = new URL('../public/index.html', import.meta.url);
@@ -74,7 +75,7 @@ function send(res, status, data, extra = {}) {
   res.end(payload);
 }
 function fail(res, error) {
-  const status = error instanceof DomainError ? error.status : 500;
+  const status = (error instanceof DomainError || error instanceof PrelaunchLockedError) ? error.status : 500;
   if (status === 500) console.error('Private server error:', error);
   send(res, status, { error: status === 500 ? 'Internal error' : error.message });
 }
@@ -141,6 +142,7 @@ export function createServer(options = {}) {
   // In production, the authenticated Business BFF may read the owner overview
   // but cannot mint a separate owner browser session with the portal bearer.
   const disableLegacyOwnerAuth = options.disableLegacyOwnerAuth === true || process.env.NODE_ENV === 'production';
+  const enforcePrelaunchLock = options.prelaunchLock === true || process.env.JENAN_PRELAUNCH_LOCK === '1';
   let worldGateway = null;
   let immunity = null;
   let securityDb = db;
@@ -191,6 +193,9 @@ export function createServer(options = {}) {
         });
       }
     }
+  } else {
+    // Initialize factory schemas without launching any workers, models, or production actions.
+    initializePrivateFactoryStore(db, { securityDb });
   }
   const html = readFileSync(BASE);
   const server = http.createServer(async (req, res) => {
@@ -282,12 +287,19 @@ export function createServer(options = {}) {
           source: 'private-local-engine', observedAt: new Date().toISOString(),
           overview: getOverview(db), recentOrders, recentExperiments,
           immunity: immuneSummary,
+          factory: privateFactorySnapshot(db, { securityDb }),
+          readiness: prelaunchReadiness(),
           components: [
             { key: 'bridge', label: 'جسر الطلبات والعوالم', status: 'PROTOTYPE' },
             { key: 'sales', label: 'المبيعات والتوريد', status: 'PROTOTYPE' },
-            { key: 'knowledge', label: 'مركز المعلومات الموحد', status: 'PROTOTYPE' },
-            { key: 'genetics', label: 'مقترحات التطور الجيني', status: 'PROTOTYPE' },
-            { key: 'academy', label: 'الأكاديمية الفعلية', status: 'NOT_BUILT' },
+            { key: 'knowledge', label: 'مركز المعلومات الموحد', status: 'LOCAL_ENGINE' },
+            { key: 'academy', label: 'الأكاديمية والتدريب والتأهيل', status: 'LOCAL_ENGINE' },
+            { key: 'factory', label: 'مصنع الروبوتات وإدارة القوى الرقمية', status: 'LOCAL_ENGINE' },
+            { key: 'genetics', label: 'المختبر الجيني وتطوير الروبوتات', status: 'LOCAL_PILOT' },
+            { key: 'orchestration', label: 'محركات الذكاء وتوزيع المهام', status: 'LOCAL_ENGINE' },
+            { key: 'documents', label: 'إدارة المعرفة والوثائق والسجلات', status: 'LOCAL_ENGINE' },
+            { key: 'immunity', label: 'منظومة المناعة والتشفير والصلاحيات', status: worldGateway ? 'ENFORCED' : 'LOCAL_ENGINE' },
+            { key: 'monitoring', label: 'التقييم والمراقبة والتحسين المستمر', status: 'LOCAL_ENGINE' },
             { key: 'fleet', label: 'تصنيع وتشغيل روبوتات حقيقية', status: 'NOT_BUILT' },
           ],
         });
@@ -313,13 +325,15 @@ export function createServer(options = {}) {
           world = matches[0][0];
         }
         if (req.method === 'POST' && path === '/api/bridge/orders') {
+          if (enforcePrelaunchLock) assertApiPreparationLock(req.method, path);
           const input = await requestBody(req);
           if (admitted) worldGateway.assertActive(admitted);
           const result = createOrder(db, world, input);
           // A verified world may STAGE a draft intake only; this starts
           // no manufacturing, model, robot, paid service or worker.
-          if (admitted && result.order.kind === 'ROBOT')
+          if (result.order.kind === 'ROBOT') {
             stageAuthenticatedRobotOrder(db, result.order.id, world);
+          }
           if (admitted) worldGateway.assertActive(admitted);
           return send(res, result.created ? 201 : 200, result);
         }
@@ -345,12 +359,15 @@ export function createServer(options = {}) {
       if (disableLegacyOwnerAuth) return send(res, 404, { error: 'Route unavailable' });
       if (!ownerRoute(req, res, db)) return;
       if (req.method === 'GET' && path === '/api/admin/navigation') return send(res, 200, { businessAdminUrl });
+      if (req.method === 'GET' && path === '/api/admin/readiness') return send(res, 200, prelaunchReadiness());
+      if (req.method === 'GET' && path === '/api/admin/factory') return send(res, 200, privateFactorySnapshot(db, { securityDb }));
       if (req.method === 'GET' && path === '/api/admin/overview') return send(res, 200, getOverview(db));
       if (req.method === 'GET' && path === '/api/admin/orders') return send(res, 200, listOrders(db));
       if (req.method === 'GET' && path === '/api/admin/knowledge') return send(res, 200, listKnowledge(db));
       if (req.method === 'GET' && path === '/api/admin/experiments') return send(res, 200, listExperiments(db));
       if (req.method === 'GET' && path === '/api/admin/audit') return send(res, 200, listAudit(db));
       if (req.method === 'POST') {
+        if (enforcePrelaunchLock) assertApiPreparationLock(req.method, path);
         const b = await requestBody(req);
         if (path === '/api/admin/sales/route') return send(res, 200, routeSales(db, b.orderId));
         if (path === '/api/admin/manufacturing/ready') return send(res, 200, manufacturingReady(db, b.orderId));

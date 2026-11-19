@@ -69,6 +69,17 @@ export function ensureModelRoutingSchema(db){
       id TEXT PRIMARY KEY,actor_id TEXT NOT NULL,action TEXT NOT NULL,
       entity_id TEXT NOT NULL,at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS model_execution_metrics(
+      id TEXT PRIMARY KEY,trace_id TEXT NOT NULL,model_id TEXT NOT NULL,
+      routing_rule_id TEXT,robot_id TEXT,task_type TEXT NOT NULL,
+      fallback_from_id TEXT,input_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,cost_minor INTEGER NOT NULL DEFAULT 0,
+      latency_ms INTEGER NOT NULL,quality_score INTEGER,
+      success INTEGER NOT NULL CHECK(success IN (0,1)),error TEXT,
+      recorded_by TEXT NOT NULL,recorded_at TEXT NOT NULL,
+      FOREIGN KEY(model_id) REFERENCES model_catalog(id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_model_exec_metrics ON model_execution_metrics(model_id,recorded_at DESC);
   `);
 }
 export function estimatedCostMinor(model,inputTokens,outputTokens){
@@ -167,9 +178,87 @@ export function previewModelRouting(db,input){
     b.r.quality_score-a.r.quality_score || a.cost-b.cost ||
     a.r.average_latency_ms-b.r.average_latency_ms ||
     a.r.model_id.localeCompare(b.r.model_id));
-  if(!eligible.length)return {state:'NO_ELIGIBLE_MODEL',mode:'DRY_RUN',externalCalls:0,estimatedCostMinor:null};
+  if(!eligible.length)return {state:'NO_ELIGIBLE_MODEL',mode:'DRY_RUN',externalCalls:0,estimatedCostMinor:null,fallbacks:[]};
   const selected=eligible[0],r=selected.r;
+  const fallbacks=all(db,`SELECT f.priority,m.id,m.provider,m.model_key,m.display_name,m.status
+    FROM model_routing_fallbacks f JOIN model_catalog m ON m.id=f.fallback_id
+    WHERE f.primary_id=? AND f.enabled=1 AND m.enabled=1 AND m.status IN ('ACTIVE','DEGRADED')
+    ORDER BY f.priority ASC, m.id ASC`,r.model_id).map(fb=>({
+      id:fb.id,provider:fb.provider,modelKey:fb.model_key,displayName:fb.display_name,
+      status:fb.status,priority:fb.priority,
+    }));
   return {state:'ELIGIBLE_FOR_MANUAL_APPROVAL',mode:'DRY_RUN',
     provider:r.provider,modelKey:r.model_key,ruleId:r.id,
-    estimatedCostMinor:selected.cost,externalCalls:0,executionAuthorized:false};
+    estimatedCostMinor:selected.cost,fallbacks,externalCalls:0,executionAuthorized:false};
+}
+export function configureModelFallback(db,input,actor){
+  owner(actor);
+  const primaryId=text(input?.primaryModelId,'primaryModelId');
+  const fallbackId=text(input?.fallbackModelId,'fallbackModelId');
+  if(primaryId===fallbackId)throw new DomainError('Fallback model must differ from primary model');
+  const priority=nonnegative(input?.priority??1,'priority');
+  const enabled=typeof input?.enabled==='boolean'?input.enabled:true;
+  return tx(db,()=>{
+    if(!get(db,'SELECT id FROM model_catalog WHERE id=?',primaryId))throw new DomainError('Primary model not found',404);
+    if(!get(db,'SELECT id FROM model_catalog WHERE id=?',fallbackId))throw new DomainError('Fallback model not found',404);
+    run(db,`INSERT INTO model_routing_fallbacks(primary_id,fallback_id,priority,enabled) VALUES(?,?,?,?)
+      ON CONFLICT(primary_id,fallback_id) DO UPDATE SET priority=excluded.priority,enabled=excluded.enabled`,
+      primaryId,fallbackId,priority,enabled?1:0);
+    audit(db,actor,'fallback.configured',`${primaryId}:${fallbackId}`);
+    return {primaryModelId:primaryId,fallbackModelId:fallbackId,priority,enabled,externalCalls:0};
+  });
+}
+export function recordModelExecutionMetric(db,input,actor){
+  owner(actor);
+  const modelId=text(input?.modelId,'modelId');
+  const taskType=text(input?.taskType,'taskType',140);
+  const traceId=text(input?.traceId??randomUUID(),'traceId',120);
+  const latencyMs=nonnegative(input?.latencyMs,'latencyMs');
+  const inputTokens=nonnegative(input?.inputTokens??0,'inputTokens');
+  const outputTokens=nonnegative(input?.outputTokens??0,'outputTokens');
+  if(typeof input?.success!=='boolean')throw new DomainError('Invalid success flag');
+  const qualityScore=input?.qualityScore==null?null:nonnegative(input.qualityScore,'qualityScore');
+  if(qualityScore!==null&&qualityScore>100)throw new DomainError('Quality score exceeds 100');
+  const error=input?.error==null?null:text(input.error,'error',500);
+  const routingRuleId=input?.routingRuleId==null?null:text(input.routingRuleId,'routingRuleId');
+  const robotId=input?.robotId==null?null:text(input.robotId,'robotId');
+  const fallbackFromId=input?.fallbackFromId==null?null:text(input.fallbackFromId,'fallbackFromId');
+  return tx(db,()=>{
+    const model=get(db,'SELECT * FROM model_catalog WHERE id=?',modelId);
+    if(!model)throw new DomainError('Registered model not found',404);
+    const costMinor=input?.costMinor==null
+      ? estimatedCostMinor({
+          inputCostPerMillionMinor:model.input_cost_per_million_minor,
+          outputCostPerMillionMinor:model.output_cost_per_million_minor,
+        },inputTokens,outputTokens)
+      : nonnegative(input.costMinor,'costMinor');
+    const id=randomUUID();
+    const recordedAt=now();
+    run(db,`INSERT INTO model_execution_metrics
+      (id,trace_id,model_id,routing_rule_id,robot_id,task_type,fallback_from_id,input_tokens,output_tokens,cost_minor,latency_ms,quality_score,success,error,recorded_by,recorded_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      id,traceId,modelId,routingRuleId,robotId,taskType,fallbackFromId,
+      inputTokens,outputTokens,costMinor,latencyMs,qualityScore,input.success?1:0,error,actor.id,recordedAt);
+    const nextLatency=model.average_latency_ms>0?Math.round((model.average_latency_ms+latencyMs)/2):latencyMs;
+    const nextStatus=input.success?model.status:(model.enabled?'DEGRADED':model.status);
+    run(db,'UPDATE model_catalog SET average_latency_ms=?,status=? WHERE id=?',nextLatency,nextStatus,modelId);
+    audit(db,actor,'model.metric.recorded',id);
+    return {id,traceId,modelId,costMinor,latencyMs,nextAverageLatencyMs:nextLatency,status:nextStatus,success:input.success,externalCalls:0};
+  });
+}
+export function getModelPerformanceSummary(db){
+  return all(db,`SELECT m.id,m.provider,m.model_key,m.status,m.enabled,m.average_latency_ms,
+    COUNT(e.id) AS total_runs,
+    COALESCE(SUM(CASE WHEN e.success=1 THEN 1 ELSE 0 END),0) AS successful_runs,
+    COALESCE(SUM(e.cost_minor),0) AS total_cost_minor,
+    AVG(e.quality_score) AS avg_quality_score
+    FROM model_catalog m LEFT JOIN model_execution_metrics e ON e.model_id=m.id
+    GROUP BY m.id ORDER BY m.provider ASC, m.model_key ASC`).map(row=>({
+      id:row.id,provider:row.provider,modelKey:row.model_key,status:row.status,
+      enabled:Boolean(row.enabled),averageLatencyMs:row.average_latency_ms,
+      totalRuns:row.total_runs,successfulRuns:row.successful_runs,
+      successRate:row.total_runs?Math.round((row.successful_runs/row.total_runs)*100):null,
+      totalCostMinor:row.total_cost_minor,
+      avgQualityScore:row.avg_quality_score==null?null:Math.round(row.avg_quality_score),
+    }));
 }

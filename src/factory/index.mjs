@@ -7,31 +7,41 @@ import { ensureAcademySchema } from '../academy/registry.mjs';
 import { ensureAcademyCurriculumSchema } from '../academy/curriculum.mjs';
 import { ensureAcademyQueueSchema } from '../academy/queue.mjs';
 import { ensureCentralKnowledgeSchema } from '../knowledge/registry.mjs';
+import { ensureKnowledgeQualitySchema } from '../knowledge/confidence-quality.mjs';
+import { ensureKnowledgeEvidenceLinksSchema } from '../knowledge/version-history.mjs';
 import { ensureFactorySchema } from './production-service.mjs';
 import { ensureFactoryBridgeIntakeSchema } from './bridge-intake.mjs';
 import { ensureModelRoutingSchema } from '../models/routing.mjs';
 import { ensureWorkforceTrainingSchema } from '../academy/workforce-upskilling.mjs';
+import { ensureWorkforceDemandSchema } from './workforce-planning.mjs';
 import { ensureRobotGovernanceSchema } from './governance.mjs';
 import { ensureDocumentCenterSchema } from '../documents/center.mjs';
 import { ensureWorldImmunitySchema } from '../security/world-immunity.mjs';
 import { ensureGeneticRuntimeSchema } from './genetic-runtime.mjs';
 import { ensurePilotTaskWorkflowSchema } from '../orchestration/pilot-task-workflow.mjs';
+import { ensureMissionEngineSchema } from '../orchestration/mission-engine.mjs';
+import { ensureOperationsMonitorSchema } from '../monitoring/operations-monitor.mjs';
 
 export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensureAcademySchema(db);
   ensureAcademyCurriculumSchema(db);
   ensureAcademyQueueSchema(db);
   ensureCentralKnowledgeSchema(db);
+  ensureKnowledgeQualitySchema(db);
+  ensureKnowledgeEvidenceLinksSchema(db);
   ensureFactorySchema(db);
   ensureFactoryBridgeIntakeSchema(db);
   ensureModelRoutingSchema(db);
   ensureWorkforceTrainingSchema(db);
+  ensureWorkforceDemandSchema(db);
   ensureRobotGovernanceSchema(db);
   ensureDocumentCenterSchema(db);
   // Schema only: no security monitor, HTTP server, model, or worker is launched.
   ensureWorldImmunitySchema(securityDb);
   ensureGeneticRuntimeSchema(db);
   ensurePilotTaskWorkflowSchema(db);
+  ensureMissionEngineSchema(db);
+  ensureOperationsMonitorSchema(db);
   return Object.freeze({ initialized: true, serverStarted: false, robotsActivated: 0,
     externalModelCalls: 0, automaticTasks: false });
 }
@@ -50,10 +60,14 @@ export function privateFactorySnapshot(db,{securityDb=db}={}) {
     knowledgeSources: count('central_knowledge_sources'),
     knowledgeVersions: count('central_knowledge_versions'),
     knowledgeGrants: count('central_knowledge_grants'),
+    knowledgeQualityAssessments: count('central_knowledge_quality_assessments'),
+    knowledgeEvidenceLinks: count('central_knowledge_evidence_links'),
     productionBatches: count('factory_batches'),
     stagedBridgeRobotOrders: count('factory_bridge_intake'),
     modelCatalogEntries: count('model_catalog'),
+    modelExecutionMetrics: count('model_execution_metrics'),
     trainingCohortEnrollments: count('workforce_training_enrollments'),
+    workforceDemands: count('workforce_demands'),
     governanceAssignments: count('robot_governance_roster'),
     documentCenterRecords: count('doc_center_records'),
     informationCenterInbox: count('central_information_intake'),
@@ -62,8 +76,14 @@ export function privateFactorySnapshot(db,{securityDb=db}={}) {
     geneticPilotCandidates: count('genetic_pilot_candidates'),
     geneticSandboxExecutions: count('genetic_pilot_experiments'),
     pilotTaskRequests: count('pilot_tasks'),
+    missionRuns: count('mission_runs'),
     geneticCertificationCases: count('genetic_pilot_certification_cases'),
     reviewedLocalGeneBindings: db.prepare("SELECT COUNT(*) AS n FROM genetic_skill_bindings WHERE review_state='VERIFIED'").get().n,
+    operationalAlerts: count('ops_alerts'),
+    operationalIncidents: count('ops_incidents'),
+    backupRecords: count('ops_backup_records'),
+    restoreDrills: count('ops_restore_drills'),
+    evaluationFeedback: count('ops_evaluation_feedback'),
     executableRobotsProducedByThisFactory: 0,
     automaticTasksStarted: 0,
     externalModelCalls: 0,

@@ -143,13 +143,13 @@ export function createServer(options = {}) {
         if (!safeEqual(body.secret, ownerSecret)) return send(res, 401, { error: 'Invalid credentials' });
         const session = createSession(db, { userId: 'owner', role: 'SUPER_ADMIN', email: 'owner@jenanpro.sa' });
         const secure = (options.secureCookie ?? process.env.JENAN_REQUIRE_HTTPS === '1') ? '; Secure' : '';
-        return send(res, 200, { ok: true }, { 'set-cookie': `jenan_owner=${session.token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=3600${secure}` });
+        return send(res, 200, { ok: true }, { 'set-cookie': `jenan_owner=${session.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600${secure}` });
       }
       if (req.method === 'POST' && path === '/api/logout') {
         if (!ownerRoute(req, res, db)) return;
         const token = cookieValue(req, 'jenan_owner');
         if (token) revokeSession(db, token);
-        return send(res, 200, { ok: true }, { 'set-cookie': 'jenan_owner=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0' });
+        return send(res, 200, { ok: true }, { 'set-cookie': 'jenan_owner=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
       }
       // Secure SSO Exchange (POST ONLY - tickets NEVER appear in URLs or browser history)
       if (path === '/api/owner/sso') {
@@ -164,7 +164,7 @@ export function createServer(options = {}) {
         recordAudit(db, 'owner.sso_redeemed', record.user_id, 'session', { role: record.role, email: record.email });
         const secure = (options.secureCookie ?? process.env.JENAN_REQUIRE_HTTPS === '1') ? '; Secure' : '';
         return send(res, 200, { ok: true, redirect: '/' }, {
-          'set-cookie': `jenan_owner=${session.token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=3600${secure}`,
+          'set-cookie': `jenan_owner=${session.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600${secure}`,
         });
       }
       if (path === '/api/bridge/owner/sso-ticket') {

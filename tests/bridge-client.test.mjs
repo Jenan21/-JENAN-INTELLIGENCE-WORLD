@@ -201,7 +201,7 @@ test('owner portal single-use SSO and two-way navigation lifecycle', async () =>
     const setCookie = redeemRes.headers.get('set-cookie');
     assert.ok(setCookie && setCookie.includes('jenan_owner='));
     assert.ok(setCookie.includes('HttpOnly'));
-    assert.ok(setCookie.includes('SameSite=Lax'));
+    assert.ok(setCookie.includes('SameSite=Strict'));
 
     const cookiePair = setCookie.split(';')[0]; // "jenan_owner=<token>"
 

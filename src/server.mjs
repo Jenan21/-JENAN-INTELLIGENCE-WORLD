@@ -2,6 +2,7 @@ import http from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import {resolve,isAbsolute} from 'node:path';
 import {
   DomainError, openStore, createOrder, routeSales, manufacturingReady,
   addInventory, submitTaskResult, approveDelivery, listOrders, listResults,
@@ -9,6 +10,12 @@ import {
   proposeExperiment, listExperiments, listAudit, recordAudit,
   issueSsoTicket, consumeSsoTicket, createSession, validateSession, revokeSession,
 } from './core.mjs';
+import {initializePrivateFactoryStore} from './factory/index.mjs';
+import {stageAuthenticatedRobotOrder} from './factory/bridge-intake.mjs';
+import {createWorldImmunity} from './security/world-immunity.mjs';
+import {createControlAuthority} from './security/control-authority.mjs';
+import {openImmunityStore} from './security/immunity-store.mjs';
+import {createWorldGatewayAdmission} from './security/gateway-admission.mjs';
 
 const MAX_BODY = 120_000;
 const BASE = new URL('../public/index.html', import.meta.url);
@@ -124,7 +131,67 @@ export function createServer(options = {}) {
     throw new Error('Portal credential must be distinct from all other credentials');
   }
   const businessAdminUrl = businessAdminLink(options.businessAdminUrl ?? process.env.JENAN_BUSINESS_ADMIN_URL);
-  const db = options.db ?? openStore(options.dbPath ?? process.env.JENAN_DB_PATH ?? './data/jenan-intelligence.sqlite');
+  const factoryPath = options.dbPath ?? process.env.JENAN_DB_PATH ?? './data/jenan-intelligence.sqlite';
+  const db = options.db ?? openStore(factoryPath);
+  // Production must not silently bypass the persisted world immunity gateway.
+  // Local legacy tests remain isolated until they explicitly enable it.
+  const enforceImmunity = options.enforceImmunity === true ||
+    process.env.JENAN_WORLD_IMMUNITY_ENFORCE === '1' || process.env.NODE_ENV === 'production';
+  // Owner browser login and legacy SSO ticket issuance were prototype-only.
+  // In production, the authenticated Business BFF may read the owner overview
+  // but cannot mint a separate owner browser session with the portal bearer.
+  const disableLegacyOwnerAuth = options.disableLegacyOwnerAuth === true || process.env.NODE_ENV === 'production';
+  let worldGateway = null;
+  let immunity = null;
+  let securityDb = db;
+  if (enforceImmunity) {
+    const production = process.env.NODE_ENV === 'production';
+    const separatePath = options.immunityDbPath ?? process.env.JENAN_IMMUNITY_DB_PATH;
+    if (production && (!separatePath || !isAbsolute(separatePath) || separatePath === ':memory:' ||
+        resolve(separatePath) === resolve(factoryPath)))
+      throw new Error('Production requires a separate, non-overlapping immunity database path');
+    if (options.immunityDb) securityDb = options.immunityDb;
+    else if (separatePath) securityDb = openImmunityStore(separatePath, {production});
+    else if (production) throw new Error('Dedicated JENAN_IMMUNITY_DB_PATH required in production');
+    // Fail closed if production would put all revocation state in the factory DB.
+    if (production && securityDb === db)
+      throw new Error('Production immunity datastore must be independent from factory database');
+    initializePrivateFactoryStore(db,{securityDb});
+    const ownerUserId = options.ownerUserId ?? process.env.JENAN_INTELLIGENCE_OWNER_USER_ID;
+    const authorityConfig=options.securityAuthorityConfig??(production?{
+      ownerUserId,
+      monitorId:process.env.JENAN_IMMUNITY_MONITOR_ID,
+      reviewerId:process.env.JENAN_IMMUNITY_REVIEWER_ID,
+      ownerSecret:process.env.JENAN_IMMUNITY_OWNER_CONTROL_SECRET,
+      monitorSecret:process.env.JENAN_IMMUNITY_MONITOR_CONTROL_SECRET,
+      reviewerSecret:process.env.JENAN_IMMUNITY_REVIEWER_CONTROL_SECRET,
+    }:null);
+    const authority=authorityConfig?createControlAuthority(authorityConfig):null;
+    immunity = createWorldImmunity(securityDb, {
+      ownerUserId,authority,requireVerifiedActors:production,
+    });
+    let configuredPermissions;
+    try {
+      configuredPermissions = options.worldPermissions ??
+        JSON.parse(process.env.JENAN_WORLD_PERMISSIONS_JSON ?? '');
+    } catch {
+      throw new Error('Trusted per-world permissions configuration is required');
+    }
+    worldGateway = createWorldGatewayAdmission(immunity, {
+      worldPermissions: configuredPermissions,
+      maxBodyBytes: MAX_BODY,
+    });
+    // Bootstrap only genuinely new identities. Restarting never clears
+    // an isolated, revoked or verifying world.
+    for (const [world,token] of worlds) {
+      if (!securityDb.prepare('SELECT world FROM immunity_worlds WHERE world=?').get(world)) {
+        immunity.enrollWorld(world,token,{
+          id:ownerUserId,role:'SUPER_ADMIN',
+          ...(authorityConfig?{proof:authorityConfig.ownerSecret}:{}),
+        });
+      }
+    }
+  }
   const html = readFileSync(BASE);
   const server = http.createServer(async (req, res) => {
     try {
@@ -138,6 +205,7 @@ export function createServer(options = {}) {
         }); res.end(html); return;
       }
       if (req.method === 'POST' && path === '/api/login') {
+        if (disableLegacyOwnerAuth) return send(res, 404, { error: 'Route unavailable' });
         if (!originAllowed(req)) return send(res, 403, { error: 'Same-origin request required' });
         const body = await requestBody(req);
         if (!safeEqual(body.secret, ownerSecret)) return send(res, 401, { error: 'Invalid credentials' });
@@ -153,6 +221,7 @@ export function createServer(options = {}) {
       }
       // Secure SSO Exchange (POST ONLY - tickets NEVER appear in URLs or browser history)
       if (path === '/api/owner/sso') {
+        if (disableLegacyOwnerAuth) return send(res, 404, { error: 'Route unavailable' });
         if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed. Use POST to exchange SSO tickets.' });
         const body = await requestBody(req);
         const ticket = body?.ticket;
@@ -168,6 +237,7 @@ export function createServer(options = {}) {
         });
       }
       if (path === '/api/bridge/owner/sso-ticket') {
+        if (disableLegacyOwnerAuth) return send(res, 404, { error: 'Route unavailable' });
         if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed' });
         if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
         const auth = req.headers.authorization || '';
@@ -200,10 +270,18 @@ export function createServer(options = {}) {
           ({ id, world, kind, title, state, createdAt }));
         const recentExperiments = listExperiments(db).slice(0, 12).map(({ id, state, goal, created_at: createdAt }) =>
           ({ id, state, goal, createdAt }));
+        const immuneSummary = worldGateway ? {
+          enforcement:'ON',
+          active: securityDb.prepare("SELECT COUNT(*) AS n FROM immunity_worlds WHERE mode='ACTIVE'").get().n,
+          circuitOpen: securityDb.prepare("SELECT COUNT(*) AS n FROM immunity_worlds WHERE mode IN ('CIRCUIT_OPEN','PROBING')").get().n,
+          quarantined: securityDb.prepare("SELECT COUNT(*) AS n FROM immunity_worlds WHERE mode='QUARANTINED'").get().n,
+          verifying: securityDb.prepare("SELECT COUNT(*) AS n FROM immunity_worlds WHERE mode='VERIFYING'").get().n,
+        } : { enforcement:'OFF' };
         return send(res, 200, {
           name: 'JENAN INTELLIGENCE WORLD', version: '0.2.0-bridge',
           source: 'private-local-engine', observedAt: new Date().toISOString(),
           overview: getOverview(db), recentOrders, recentExperiments,
+          immunity: immuneSummary,
           components: [
             { key: 'bridge', label: 'جسر الطلبات والعوالم', status: 'PROTOTYPE' },
             { key: 'sales', label: 'المبيعات والتوريد', status: 'PROTOTYPE' },
@@ -216,16 +294,45 @@ export function createServer(options = {}) {
       }
       if (path.startsWith('/api/bridge/')) {
         const auth = req.headers.authorization || '';
-        const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
-        const matches = worlds.filter(([, key]) => safeEqual(key, token));
-        if (matches.length !== 1) return send(res, 401, { error: 'Unauthorized world' });
-        const [world] = matches[0];
+        let world;
+        let admitted = null;
+        if (worldGateway) {
+          const declaredLength = req.headers['content-length'];
+          const length = declaredLength === undefined ? null : Number(declaredLength);
+          // Authorization is performed BEFORE request body parsing. A second
+          // epoch fence after asynchronous parsing rejects a newly isolated world.
+          admitted = worldGateway.authorizeOperation({
+            authorization: auth, method: req.method, path, contentLength: length,
+          });
+          world = admitted.world;
+        } else {
+          // Legacy local-test behavior only: never used in production.
+          const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+          const matches = worlds.filter(([, key]) => safeEqual(key, token));
+          if (matches.length !== 1) return send(res, 401, { error: 'Unauthorized world' });
+          world = matches[0][0];
+        }
         if (req.method === 'POST' && path === '/api/bridge/orders') {
-          const result = createOrder(db, world, await requestBody(req));
+          const input = await requestBody(req);
+          if (admitted) worldGateway.assertActive(admitted);
+          const result = createOrder(db, world, input);
+          // A verified world may STAGE a draft intake only; this starts
+          // no manufacturing, model, robot, paid service or worker.
+          if (admitted && result.order.kind === 'ROBOT')
+            stageAuthenticatedRobotOrder(db, result.order.id, world);
+          if (admitted) worldGateway.assertActive(admitted);
           return send(res, result.created ? 201 : 200, result);
         }
-        if (req.method === 'GET' && path === '/api/bridge/results') return send(res, 200, { results: listResults(db, world) });
-        if (req.method === 'GET' && path === '/api/bridge/orders') return send(res, 200, { orders: listOrders(db, world) });
+        if (req.method === 'GET' && path === '/api/bridge/results') {
+          const results = listResults(db, world);
+          if (admitted) worldGateway.assertActive(admitted);
+          return send(res, 200, { results });
+        }
+        if (req.method === 'GET' && path === '/api/bridge/orders') {
+          const orders = listOrders(db, world);
+          if (admitted) worldGateway.assertActive(admitted);
+          return send(res, 200, { orders });
+        }
         return send(res, 404, { error: 'Route unavailable' });
       }
       if (path === '/api/reviewer/knowledge/review' && req.method === 'POST') {
@@ -235,6 +342,7 @@ export function createServer(options = {}) {
         return send(res, 200, reviewKnowledge(db, b.knowledgeId, 'independent-reviewer', b.decision));
       }
       if (!path.startsWith('/api/admin/')) return send(res, 404, { error: 'Route unavailable' });
+      if (disableLegacyOwnerAuth) return send(res, 404, { error: 'Route unavailable' });
       if (!ownerRoute(req, res, db)) return;
       if (req.method === 'GET' && path === '/api/admin/navigation') return send(res, 200, { businessAdminUrl });
       if (req.method === 'GET' && path === '/api/admin/overview') return send(res, 200, getOverview(db));
@@ -255,7 +363,7 @@ export function createServer(options = {}) {
       return send(res, 404, { error: 'Route unavailable' });
     } catch (err) { if (!res.headersSent) fail(res, err); }
   });
-  return { server, db };
+  return { server, db, securityDb };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

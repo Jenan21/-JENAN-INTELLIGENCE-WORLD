@@ -179,20 +179,27 @@ async function runDrill() {
 
     // Backup & Restore drill while business is quarantined (proves quarantine survives backup+restore!)
     const ring = parseKeyRing(drillEnv.JENAN_ENCRYPTION_KEYS, 'k-2026');
+    const stageRoot = join(stagingRoot, 'run-jenan-backup-stage');
+    mkdirSync(stageRoot, { mode: 0o700 });
     const backupDrill = performBackupAndRestoreDrill({
       factoryDbPath,
       immunityDbPath,
       backupDir,
+      stagingRoot: stageRoot,
       actor: { id: ownerUserId, role: 'SUPER_ADMIN' },
       encryptionRing: ring,
+      allowTmpStaging: true,
     });
     evidence.backupAndRestoreDrill = {
-      ok: backupDrill.ok,
+      ok: backupDrill.ok && backupDrill.artifactsEncrypted && backupDrill.plaintextLeftovers === 0,
+      artifactsEncrypted: backupDrill.artifactsEncrypted,
+      manifestEncrypted: backupDrill.manifestEncrypted,
+      storedArtifacts: backupDrill.storedArtifacts,
+      plaintextLeftovers: backupDrill.plaintextLeftovers,
       factoryIntegrity: backupDrill.factoryIntegrity,
       immunityIntegrity: backupDrill.immunityIntegrity,
       worldsPreserved: backupDrill.worldsPreserved,
       checkpointValid: backupDrill.checkpointValid,
-      manifestEncrypted: backupDrill.manifestEncrypted,
     };
 
     // Restart server: verify quarantine persisted on disk

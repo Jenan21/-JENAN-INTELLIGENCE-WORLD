@@ -187,12 +187,15 @@ async function runDrill() {
       encryptionRing: ring,
     });
     evidence.backupAndRestoreDrill = {
-      ok: backupDrill.ok,
+      ok: backupDrill.ok && backupDrill.artifactsEncrypted && backupDrill.plaintextLeftovers === 0,
+      artifactsEncrypted: backupDrill.artifactsEncrypted,
+      manifestEncrypted: backupDrill.manifestEncrypted,
+      storedArtifacts: backupDrill.storedArtifacts,
+      plaintextLeftovers: backupDrill.plaintextLeftovers,
       factoryIntegrity: backupDrill.factoryIntegrity,
       immunityIntegrity: backupDrill.immunityIntegrity,
       worldsPreserved: backupDrill.worldsPreserved,
       checkpointValid: backupDrill.checkpointValid,
-      manifestEncrypted: backupDrill.manifestEncrypted,
     };
 
     // Restart server: verify quarantine persisted on disk

@@ -1,7 +1,7 @@
 # تقرير تنفيذ استلام التشغيل — مصنع عالم الذكاء (`Jenan21/-JENAN-INTELLIGENCE-WORLD`)
 
 **التاريخ:** 2026-11-19  
-**المرجع البرمجي:** `main` (`2f4db90` — بعد دمج PR #10 وPR #11)  
+**المرجع البرمجي:** `main` بعد دمج PR #13 (`207b98c` — إقفال البناء والتشفير وتشفير ملفات النسخ الاحتياطية)  
 **قفل التشغيل:** `PREPARATION_LOCKED` مفعّل ولم يُرفع (`buttonEnabled: false`، `executableRobotsProduced: 0`، `paidServicesActivated: false`، `publicInternetExposed: false`).
 
 ---
@@ -15,7 +15,7 @@
 | **فحص الموارد المجانية/القائمة** | جرد كامل للموارد الموثقة والحسابات المتاحة في البيئة | **لا يوجد مضيف خاص قائم للمصنع ضمن الموارد الحالية** |
 | **فحص إمكانية الاتصال من Vercel إلى المصنع الخاص** | تحليل هندسي وشبكي فعلي لخطة Vercel Hobby وحدود الشبكات المغلقة | **غير ممكن تلقائيًا على Vercel Hobby — يتطلب قرارًا معماريًا وموافقة المالك** |
 | **فحص Redis الحالي لـ Step-Up** | فحص `lib/admin/intelligence/step-up-state.ts` و`docs/security/OWNER_STEPUP_REDIS_RELEASE_GATE_AR.md` و`docs/region-migration-plan.md` | **الكود جاهز ومغلق آمنًا (`rediss://` + Lua ذري)، ويتطلب تحققًا حيًا لإعدادات Redis في لوحة Vercel** |
-| **تجهيز التخزين الدائم والنسخ الاحتياطي وتجربة الاستعادة** | بناء وتشغيل `scripts/backup-and-restore-drill.mjs` + قوالب `deploy/systemd/jenan-intelligence-factory.service` و`deploy/nginx/jenan-factory-private.conf` | **مُنفّذ ومُثبت فعليًا** (`75` جدول مصنع + `4` جداول مناعة، `VACUUM INTO`، تشفير manifest بـ AES-256-GCM، توقيع Ed25519، تطابق 100% بعد الاستعادة) |
+| **تجهيز التخزين الدائم والنسخ الاحتياطي وتجربة الاستعادة** | بناء وتشغيل `scripts/backup-and-restore-drill.mjs` + قوالب `deploy/systemd/jenan-intelligence-factory.service` و`deploy/nginx/jenan-factory-private.conf` | **مُنفّذ ومُثبت فعليًا** (`75` جدول مصنع + `4` جداول مناعة، `VACUUM INTO` ضمن `JENAN_BACKUP_STAGE_DIR` المحمي فقط، تشفير إلزامي لملفي `factory.sqlite.enc` و`immunity.sqlite.enc` و`manifest.json` بـ AES-256-GCM، صفر ملفات `.sqlite` متبقية، توقيع Ed25519، تطابق 100% بعد الاستعادة) |
 | **تجهيز فحص حقن الأسرار دون Git** | بناء وتشغيل `scripts/verify-secret-injection.mjs` (فحص `18/18` ناجح في المحاكاة + فشل آمن `exit 1` عند نقص المتغيرات، دون طباعة أي سر) | **مُنفّذ ومُثبت فعليًا** |
 | **تجربة وضع الإنتاج والانقطاع والحجر والاستعادة** | بناء وتشغيل `scripts/production-readiness-drill.mjs` تحت `NODE_ENV=production` و`JENAN_PRELAUNCH_LOCK=1` بقاعدتين منفصلتين (`0700`/`0600`) و3 هويات تحكم مستقلة | **مُنفّذ وناجح بالكامل** (`404` لمسارات الدخول التجريبية، `423` لـ `POST /api/bridge/orders`، فشل آمن عند الانقطاع، بقاء الحجر عبر النسخ الاحتياطي والاستعادة وإعادة التشغيل، استعادة بمفتاح جديد وفحصين مستقلين ومراجع ومالك) |
 
@@ -57,15 +57,15 @@
 | 2 | `genetics` | **مُثبت محليًا — بانتظار اعتماد الإنتاج** | `verify:catalog` (682/475، 0 روبوتات تنفيذية) + `test:genetic` (13/13) |
 | 3 | `academy` | **مُثبت محليًا — بانتظار بيانات الإنتاج** | اختبارات الأكاديمية والشهادات ناجحة؛ يلزم ترحيل/اعتماد البرامج والمرشحين الحقيقيين |
 | 4 | `knowledge` | **مُثبت محليًا — بانتظار بيانات الإنتاج** | حظر PII + 9 مسودات أعمال (`knowledge:plan`) + عزل العوالم مختبر؛ يلزم مراجعة واعتماد مصادر حية |
-| 5 | `encryption` | **مُثبت محليًا — بانتظار KMS إنتاجي** | تطابق AES-256-GCM v1 + فشل آمن + تشفير manifest النسخ الاحتياطي ناجح؛ يلزم KMS خارجي لتوليد وحفظ `JENAN_ENCRYPTION_KEYS` |
+| 5 | `encryption` | **مُثبت محليًا — بانتظار KMS إنتاجي** | تطابق AES-256-GCM v1 + فشل آمن + تشفير ملفَي SQLite و`manifest.json` ناجح؛ يلزم KMS خارجي لتوليد وحفظ `JENAN_ENCRYPTION_KEYS` و`JENAN_ENCRYPTION_ACTIVE_KEY` |
 | 6 | `robot_identity` | **بانتظار بوابة الإنتاج** | `createVerifiedPilotKnowledgeReader` مختبر محليًا؛ يلزم ربط `verifyRobotPrincipal` ببوابة الخادم الإنتاجي |
 | 7 | `private_bridge` | **مُثبت في محاكاة الإنتاج — بانتظار الشبكة الحقيقية** | `production-readiness-drill.mjs` و`business-factory-bridge-e2e.test.mjs` ناجحان؛ يلزم استضافة خاصة وقناة اتصال فعلية من `jenan-pro-private` |
 | 8 | `tasks` | **مُثبت محليًا — مقفول بـ 423** | `pilot-task-workflow` و`mission-engine` مختبران؛ التنفيذ الإنتاجي مقفول بـ `PREPARATION_LOCKED` |
 | 9 | `models` | **مُثبت محليًا (معطّل افتراضيًا)** | `routing.mjs` بالبدائل والمقاييس مختبر؛ 0 استدعاءات خارجية ولا توجد نماذج مفعّلة |
 | 10 | `cost_controls` | **مُثبت محليًا — بانتظار سقوف الإنتاج** | سقوف التكلفة والإلغاء الفوري مختبرة برمجيًا؛ يلزم اعتماد الميزانية والإنذارات على الاستضافة |
-| 11 | `backups` | **مُثبت بتجربة حقيقية محليًا — بانتظار وحدة إنتاج** | `backup-and-restore-drill.mjs --drill` ناجح (`75+4` جداول، تطابق SHA-256 والصفوف والحجر وEd25519)؛ يلزم جدولة نسخ خارجي غير قابل للتعديل في الإنتاج |
+| 11 | `backups` | **مُثبت بتجربة حقيقية محليًا — بانتظار وحدة إنتاج** | `backup-and-restore-drill.mjs --drill` ناجح (`75+4` جداول، تشفير `factory.sqlite.enc` و`immunity.sqlite.enc` و`manifest.json`، تطابق SHA-256 والصفوف والحجر وEd25519)؛ يلزم تحقق وكيل النشر من تشفير `JENAN_BACKUP_STAGE_DIR` أو تركيبه على `tmpfs` آمن مع تعطيل `swap` وجدولة النسخ الخارجي |
 | 12 | `monitoring` | **مُثبت محليًا — بانتظار مضيف المراقبة** | `security:verify` (41/41) + `operations-monitor` + `monitor-worlds.mjs` جاهزة؛ يلزم تشغيلها من مضيف مراقبة مستقل |
-| 13 | `integration` | **مُثبت محليًا (`163/163`) — بانتظار اختبار الخادمين الحقيقيين** | كل اختبارات المصنع + محاكاة الإنتاج ناجحة؛ يلزم اختبار الربط الحقيقي بين خادمي Vercel/BFF والمصنع الخاص |
+| 13 | `integration` | **مُثبت محليًا (`166/166`) — بانتظار اختبار الخادمين الحقيقيين** | كل اختبارات المصنع + محاكاة الإنتاج ناجحة؛ يلزم اختبار الربط الحقيقي بين خادمي Vercel/BFF والمصنع الخاص |
 | 14 | `owner_release` | **مقفول (`PREPARATION_LOCKED`)** | بانتظار استكمال 1–13 في الإنتاج ثم موافقة المالك الصريحة |
 
 ---

@@ -1,0 +1,28 @@
+[Unit]
+Description=JENAN Intelligence World Private Factory (Loopback Only - PREPARATION_LOCKED)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=jenan-factory
+Group=jenan-factory
+WorkingDirectory=/opt/jenan-intelligence-world
+# Inject secrets exclusively from external Secret Manager rendered to tmpfs/0600 (never Git)
+EnvironmentFile=/run/jenan-secrets/factory.env
+ExecStartPre=/usr/bin/node /opt/jenan-intelligence-world/scripts/verify-secret-injection.mjs
+ExecStart=/usr/bin/node /opt/jenan-intelligence-world/src/server.mjs
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/jenan-factory /var/lib/jenan-security
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=true
+MemoryDenyWriteExecute=false
+
+[Install]
+WantedBy=multi-user.target

@@ -17,11 +17,11 @@
  */
 import { createCipheriv, createDecipheriv, createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import {
-  chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync,
-  readFileSync, readSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync,
+  chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync,
+  readFileSync, readSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { openStore } from '../src/core.mjs';
 import { initializePrivateFactoryStore } from '../src/factory/index.mjs';
@@ -196,6 +196,13 @@ export function decryptBackupFile(encPath, outPlainPath, headerEnvelope, aad, ri
 
   const encBytes = readFileSync(encPath);
   const outFd = openSync(outPlainPath, 'w', 0o600);
+  let fdClosed = false;
+  const closeOut = () => {
+    if (!fdClosed) {
+      closeSync(outFd);
+      fdClosed = true;
+    }
+  };
   const plainHash = createHash('sha256');
   let cursor = 0;
   let totalPlainBytes = 0;
@@ -229,18 +236,57 @@ export function decryptBackupFile(encPath, outPlainPath, headerEnvelope, aad, ri
     }
     return { plaintextBytes: totalPlainBytes, plaintextSha256: actualPlainSha };
   } catch (err) {
-    closeSync(outFd);
+    closeOut();
     secureDeleteFile(outPlainPath);
     throw err;
   } finally {
     dek.fill(0);
     noncePrefix.fill(0);
-    try { closeSync(outFd); } catch { /* already closed on error */ }
+    closeOut();
     if (existsSync(outPlainPath)) chmodSync(outPlainPath, 0o600);
   }
 }
 
-export function performBackupAndRestoreDrill({ factoryDbPath, immunityDbPath, backupDir, actor, encryptionRing }) {
+function assertProtectedStagingRoot(stagingRoot, { allowTmp = false } = {}) {
+  if (!stagingRoot || typeof stagingRoot !== 'string' || !isAbsolute(stagingRoot.trim())) {
+    throw new Error('ENCRYPTED_STAGING_DIR_REQUIRED: stagingRoot must be an absolute path on encrypted storage or tmpfs');
+  }
+  const resolved = resolve(stagingRoot.trim());
+  const parts = resolved.split(sep);
+  if (parts.includes('public') || parts.includes('.next')) {
+    throw new Error('STAGING_DIR_IN_PUBLIC_PATH_FORBIDDEN');
+  }
+  const sysTmp = resolve(tmpdir());
+  if (!allowTmp && (resolved === sysTmp || resolved.startsWith(sysTmp + sep))) {
+    throw new Error('UNPROTECTED_SYSTEM_TMP_FORBIDDEN: mount JENAN_BACKUP_STAGE_DIR on tmpfs or a dedicated encrypted volume');
+  }
+  mkdirSync(resolved, { recursive: true, mode: 0o700 });
+  const st = lstatSync(resolved);
+  if (st.isSymbolicLink() || !st.isDirectory()) {
+    throw new Error('STAGING_DIR_MUST_BE_NON_SYMLINK_DIRECTORY');
+  }
+  const real = realpathSync(resolved);
+  if (real.split(sep).includes('public') || real.split(sep).includes('.next')) {
+    throw new Error('STAGING_DIR_RESOLVES_INTO_PUBLIC_PATH');
+  }
+  chmodSync(resolved, 0o700);
+  return resolved;
+}
+
+/**
+ * NOTE ON ERASURE: Overwriting/unlinking temporary files is defense-in-depth ONLY and does NOT
+ * guarantee physical erasure on SSD/NVMe/CoW/journaling filesystems. Therefore `stagingRoot`
+ * MUST reside on a dedicated encrypted volume or RAM-backed tmpfs (with swap disabled).
+ */
+export function performBackupAndRestoreDrill({
+  factoryDbPath,
+  immunityDbPath,
+  backupDir,
+  stagingRoot,
+  actor,
+  encryptionRing,
+  allowTmpStaging = false,
+}) {
   for (const [label, p] of [['factoryDbPath', factoryDbPath], ['immunityDbPath', immunityDbPath], ['backupDir', backupDir]]) {
     if (!p || !isAbsolute(p)) throw new Error(`${label} must be an absolute path`);
   }
@@ -250,14 +296,18 @@ export function performBackupAndRestoreDrill({ factoryDbPath, immunityDbPath, ba
   if (!(encryptionRing instanceof KeyRing)) {
     throw new Error('MANDATORY_BACKUP_ENCRYPTION_KEYRING_REQUIRED: refusing to store unencrypted SQLite backups');
   }
+  const safeStagingRoot = assertProtectedStagingRoot(stagingRoot, { allowTmp: allowTmpStaging });
+  if (resolve(safeStagingRoot) === resolve(backupDir)) {
+    throw new Error('STAGING_DIR_MUST_DIFFER_FROM_BACKUP_DIR');
+  }
 
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const runBackupDir = join(backupDir, `backup-${stamp}`);
   mkdirSync(runBackupDir, { recursive: true, mode: 0o700 });
   chmodSync(runBackupDir, 0o700);
 
-  // Ephemeral 0700 staging directory outside backupDir so plaintext .sqlite NEVER enters backupDir
-  const stageDir = mkdtempSync(join(tmpdir(), 'jenan-vacuum-stage-'));
+  // Ephemeral 0700 staging directory inside the caller-provided encrypted/tmpfs staging root
+  const stageDir = mkdtempSync(join(safeStagingRoot, 'jenan-vacuum-stage-'));
   chmodSync(stageDir, 0o700);
   const stagedFactoryPlain = join(stageDir, 'factory.sqlite');
   const stagedImmunityPlain = join(stageDir, 'immunity.sqlite');
@@ -357,8 +407,8 @@ export function performBackupAndRestoreDrill({ factoryDbPath, immunityDbPath, ba
       status: 'SUCCEEDED',
     }, actor);
 
-    // 4. Isolated Decryption & Restore Drill into ephemeral 0700 directory
-    const restoreDir = mkdtempSync(join(tmpdir(), 'jenan-restore-drill-'));
+    // 4. Isolated Decryption & Restore Drill inside the protected encrypted/tmpfs staging root
+    const restoreDir = mkdtempSync(join(safeStagingRoot, 'jenan-restore-drill-'));
     chmodSync(restoreDir, 0o700);
     const restoredFactoryPath = join(restoreDir, 'restored-factory.sqlite');
     const restoredImmunityPath = join(restoreDir, 'restored-immunity.sqlite');
@@ -406,6 +456,7 @@ export function performBackupAndRestoreDrill({ factoryDbPath, immunityDbPath, ba
             format: BACKUP_FORMAT_VERSION,
             artifactsEncrypted: true,
             manifestEncrypted: true,
+            stagingProtected: !allowTmpStaging,
             plaintextLeftovers: plaintextLeftovers.length,
             factoryIntegrity,
             immunityIntegrity,
@@ -462,9 +513,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const factoryDir = join(base, 'var-lib-jenan-factory');
     const securityDir = join(base, 'var-lib-jenan-security');
     const backupDir = join(base, 'var-backups-jenan');
+    const stageRoot = join(base, 'run-jenan-backup-stage');
     mkdirSync(factoryDir, { mode: 0o700 });
     mkdirSync(securityDir, { mode: 0o700 });
     mkdirSync(backupDir, { mode: 0o700 });
+    mkdirSync(stageRoot, { mode: 0o700 });
 
     const factoryDbPath = join(factoryDir, 'jenan-intelligence.sqlite');
     const immunityDbPath = join(securityDir, 'world-immunity.sqlite');
@@ -506,8 +559,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         factoryDbPath,
         immunityDbPath,
         backupDir,
+        stagingRoot: stageRoot,
         actor: owner,
         encryptionRing: ring,
+        allowTmpStaging: true,
       });
       console.log(JSON.stringify(report, null, 2));
       if (!report.ok) process.exitCode = 1;
@@ -516,11 +571,15 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     }
   } else {
     const enc = readFactoryEncryptionConfig(process.env);
+    const getArg = (prefix) => args.find((a) => a.startsWith(prefix))?.slice(prefix.length) ?? '';
+    const stagingRoot = getArg('--stage-dir=') || process.env.JENAN_BACKUP_STAGE_DIR;
     if (enc.writes !== 'encrypted' || !enc.ring) {
       console.error('Refused: JENAN_ENCRYPTION=on and valid KMS-injected JENAN_ENCRYPTION_KEYS/JENAN_ENCRYPTION_ACTIVE_KEY are mandatory for backup storage');
       process.exitCode = 1;
+    } else if (!stagingRoot) {
+      console.error('Refused: JENAN_BACKUP_STAGE_DIR (or --stage-dir=<abs-path>) on tmpfs or encrypted volume is mandatory; unprotected /tmp is forbidden');
+      process.exitCode = 1;
     } else {
-      const getArg = (prefix) => args.find((a) => a.startsWith(prefix))?.slice(prefix.length) ?? '';
       const factoryDbPath = getArg('--factory-db=') || process.env.JENAN_DB_PATH;
       const immunityDbPath = getArg('--immunity-db=') || process.env.JENAN_IMMUNITY_DB_PATH;
       const backupDir = getArg('--backup-dir=');
@@ -529,8 +588,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         factoryDbPath,
         immunityDbPath,
         backupDir,
+        stagingRoot,
         actor: { id: ownerId, role: 'SUPER_ADMIN' },
         encryptionRing: enc.ring,
+        allowTmpStaging: false,
       });
       console.log(JSON.stringify(report, null, 2));
       if (!report.ok) process.exitCode = 1;

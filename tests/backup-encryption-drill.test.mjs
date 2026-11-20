@@ -83,14 +83,42 @@ test('SQLite backup encrypts both DB files + manifest, leaves zero plaintext .sq
 
   const ring = parseKeyRing(JSON.stringify({ 'bak-k1': generateKey() }), 'bak-k1');
   const wrongRing = parseKeyRing(JSON.stringify({ 'bak-k1': generateKey() }), 'bak-k1');
+  const stageDir = join(base, 'protected-stage');
+  mkdirSync(stageDir, { mode: 0o700 });
 
   try {
+    // Production default MUST reject missing stagingRoot or unprotected system /tmp
+    assert.throws(
+      () => performBackupAndRestoreDrill({
+        factoryDbPath,
+        immunityDbPath,
+        backupDir: bDir,
+        actor: owner,
+        encryptionRing: ring,
+      }),
+      /ENCRYPTED_STAGING_DIR_REQUIRED/,
+    );
+    assert.throws(
+      () => performBackupAndRestoreDrill({
+        factoryDbPath,
+        immunityDbPath,
+        backupDir: bDir,
+        stagingRoot: stageDir,
+        actor: owner,
+        encryptionRing: ring,
+        allowTmpStaging: false,
+      }),
+      /UNPROTECTED_SYSTEM_TMP_FORBIDDEN/,
+    );
+
     const result = performBackupAndRestoreDrill({
       factoryDbPath,
       immunityDbPath,
       backupDir: bDir,
+      stagingRoot: stageDir,
       actor: owner,
       encryptionRing: ring,
+      allowTmpStaging: true,
     });
 
     assert.equal(result.ok, true);

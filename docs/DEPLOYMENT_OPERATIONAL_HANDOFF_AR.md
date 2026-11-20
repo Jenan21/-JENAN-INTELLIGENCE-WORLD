@@ -160,13 +160,16 @@
 
 ### المرحلة 4.2 — النسخ الاحتياطي المشفّر الإلزامي قبل النقل (Pre-Migration Backup)
 1. إنشاء نسخة احتياطية مشفّرة غير قابلة للتعديل (Immutable Backup) لقاعدة PostgreSQL الأصلية، وكذلك لملفي `JENAN_DB_PATH` و`JENAN_IMMUNITY_DB_PATH` عبر [scripts/backup-and-restore-drill.mjs](file:///home/antigravity/Jenan21/-JENAN-INTELLIGENCE-WORLD/scripts/backup-and-restore-drill.mjs):
-   - يُنفّذ `VACUUM INTO` داخل مجلد مرحلي مؤقت (`0700`) خارج مجلد النسخ الاحتياطية (لا يُنسخ ملف SQLite بـ `cp` مباشرة، ولا يُحفظ أي ملف `.sqlite` غير مشفّر داخل مجلد النسخ الاحتياطية).
-   - **تشفير إلزامي قبل التخزين أو النقل:** يُشفَّر كلا ملفي قاعدة البيانات بتشفير AES-256-GCM مجزّأ مع مصادقة لكل جزء (`jenan-sqlite-enc-v1`: مفتاح بيانات DEK عشوائي 256-bit لكل ملف وNonce فريد لكل جزء وAAD يربط الرتبة والنهاية ونوع القاعدة) وتُلف مفاتيح DEK بحلقة `JENAN_ENCRYPTION_KEYS`، لتنتج حصريًا الملفات:
+   - **قاعدة التخزين المرحلي المحمي (إلزامية):** حذف أو تصفير الملفات المؤقتة على أقراص SSD/NVMe أو أنظمة الملفات ذات النسخ عند الكتابة (CoW/Journaling) **لا يُعد ضمانًا لمحوها نهائيًا من القرص الفيزيائي**. لذلك تفرض الأداة في وضع الإنتاج تمرير `JENAN_BACKUP_STAGE_DIR` (أو `--stage-dir=<abs-path>`) وترفض تلقائيًا استخدام `/tmp` غير المحمي (`UNPROTECTED_SYSTEM_TMP_FORBIDDEN`). يجب ربط هذا المسار حصرًا على **قرص مشفّر مخصّص** أو **`tmpfs` في الذاكرة (RAM-only مع تعطيل swap)** بصلاحيات `0700` ومنع الروابط الرمزية.
+   - يُنفّذ `VACUUM INTO` داخل مجلد فرعي مؤقت (`0700`) ضمن `JENAN_BACKUP_STAGE_DIR` فقط (لا يُنسخ ملف SQLite بـ `cp` مباشرة، ولا يُحفظ أي ملف `.sqlite` غير مشفّر داخل مجلد النسخ الاحتياطية).
+   - **تشفير إلزامي قبل التخزين أو النقل:** يُشفَّر كلا ملفي قاعدة البيانات بتشفير AES-256-GCM مجزّأ ومصادَق عليه لكل جزء (`jenan-sqlite-enc-v1`: مفتاح بيانات DEK عشوائي 256-bit لكل ملف وNonce فريد لكل جزء وAAD يربط الرتبة والنهاية ونوع القاعدة) وتُلف مفاتيح DEK بحلقة `JENAN_ENCRYPTION_KEYS`، لتنتج داخل مجلد النسخ الاحتياطية حصريًا الملفات:
      - `factory.sqlite.enc` (`0600`)
      - `immunity.sqlite.enc` (`0600`)
      - `manifest.json` (مشفّر بالكامل بغلاف AES-256-GCM، `0600`)
-   - تُمسح ملفات المرحلة المؤقتة بالتصفير ثم الحذف (`secureDeleteFile` + `rmSync`) داخل كتلة `finally` حتى عند حدوث خطأ، وتفشل الأداة بأمان (Fail-Closed) إذا لم يكن `JENAN_ENCRYPTION=on` أو غابت حلقة المفاتيح.
-2. تسجيل كل نسخة احتياطية وبصمات النص المشفّر في سجل المراقبة (`recordBackup`) وحفظ الحزمة المشفّرة في مخزن النسخ الخارجي غير القابل للتعديل (WORM/Object Lock).
+   - تُمسح ملفات المرحلة المؤقتة في `finally` كطبقة دفاع إضافية فقط، وتفشل الأداة بأمان (Fail-Closed) إذا لم يكن `JENAN_ENCRYPTION=on` أو غابت حلقة المفاتيح أو غاب `JENAN_BACKUP_STAGE_DIR`.
+2. **متطلبات وكيل النشر لتشغيل النسخ والاستعادة (دون مشاركة أي مفاتيح أو أسرار):**
+   - تهيئة المتغيرات التالية عبر مدير الأسرار/المضيف فقط: `JENAN_DB_PATH`، `JENAN_IMMUNITY_DB_PATH`، `JENAN_BACKUP_STAGE_DIR` (على `tmpfs` أو Volume مشفّر)، `JENAN_ENCRYPTION=on`، `JENAN_ENCRYPTION_KEYS`، `JENAN_ENCRYPTION_ACTIVE_KEY`، و`JENAN_INTELLIGENCE_OWNER_USER_ID`.
+   - تمرير `--backup-dir=<abs-path>` وحفظ المخرجات الثلاثة المشفّرة في مخزن خارجي غير قابل للتعديل (WORM / Object Lock).
 
 ### المرحلة 4.3 — التحويل وإعادة التشفير والفحص
 1. **عدم نسخ مفاتيح التشفير من عالم الأعمال:** أي بيانات مشفّرة من عالم الأعمال تُفك في قناة خاصة مصرح بها وتُعاد تعبئتها بـ `sealEnvelope` باستخدام `JENAN_ENCRYPTION_KEYS` المستقلة للمصنع مع سياق AAD خاص بالمصنع (`factoryRecordAad(world, domain, rowId, field)`).
@@ -174,8 +177,8 @@
 3. **حزمة خدمات عالم الأعمال (9 خدمات):** تشغيل `npm run knowledge:plan` للتحقق من البصمة (`42cb3a9949ed427f443c11c1f433a62eee8a3e6e6ee132d357d7866123e6f961`)، ثم التهيئة المحلية الصريحة عبر `npm run knowledge:stage -- --db=<JENAN_DB_PATH>` كمسودات `DRAFT` للمراجعة المستقلة.
 
 ### المرحلة 4.4 — التحقق وتجربة الاستعادة وفك التشفير (Restore Drill)
-1. **فك التشفير والمطابقة العددية والبصمات:** فك تشفير `manifest.json` ثم `factory.sqlite.enc` و`immunity.sqlite.enc` داخل مجلد استعادة معزول (`0700`)، والتحقق من رفض أي عبث ببايت واحد أو تبديل AAD أو مفتاح خاطئ، ثم مطابقة `PRAGMA integrity_check` وعدد الصفوف لكل جدول وسلاسل التجزئة (`verifyDocumentChain`, `verifyWorldImmunityAudit`, `verifyAuditCheckpoint`) وبقاء أي عالم محجور في حالة `QUARANTINED`.
-2. **التنظيف وتسجيل الدليل:** مسح ملفات الاستعادة المؤقتة بالتصفير والحذف بعد التحقق، وتسجيل النتيجة عبر `recordRestoreDrill` (`SUCCEEDED`).
+1. **فك التشفير والمطابقة العددية والبصمات:** فك تشفير `manifest.json` ثم `factory.sqlite.enc` و`immunity.sqlite.enc` داخل مجلد استعادة معزول (`0700`) ضمن `JENAN_BACKUP_STAGE_DIR` المشفّر/الذاكري فقط، والتحقق من رفض أي عبث ببايت واحد أو تبديل AAD أو مفتاح خاطئ، ثم مطابقة `PRAGMA integrity_check` وعدد الصفوف لكل جدول وسلاسل التجزئة (`verifyDocumentChain`, `verifyWorldImmunityAudit`, `verifyAuditCheckpoint`) وبقاء أي عالم محجور في حالة `QUARANTINED`.
+2. **التنظيف وتسجيل الدليل:** مسح مجلد الاستعادة المؤقت بعد التحقق وتسجيل النتيجة عبر `recordRestoreDrill` (`SUCCEEDED`).
 
 ### المرحلة 4.5 — الفارق الجوهري بين اختبار حقن أسرار تجريبية وحقن أسرار الإنتاج الحقيقية
 

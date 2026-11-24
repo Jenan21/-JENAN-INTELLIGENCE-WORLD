@@ -43,6 +43,7 @@ try {
           titleAr: r.titleAr,
           blueprintId: r.blueprintId,
           modelKey: r.modelKey,
+          academyLevel: r.academyLevel,
           state: r.state,
           academyCertified: r.pipeline.academyCertified,
           academyExpiresAt: r.pipeline.academyExpiresAt,

@@ -55,6 +55,73 @@ function stripCodeFences(raw) {
   return match ? match[1].trim() : trimmed;
 }
 
+function sanitizeCampaignBlueprint(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const txt = (v, max = 600) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : '');
+  const listStr = (v, limit = 10, max = 400) =>
+    Array.isArray(v)
+      ? v.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim().slice(0, max)).slice(0, limit)
+      : [];
+  const audiences = Array.isArray(raw.target_audiences)
+    ? raw.target_audiences
+        .filter((a) => a && typeof a === 'object' && !Array.isArray(a))
+        .slice(0, 6)
+        .map((a) => ({
+          segment_ar: txt(a.segment_ar, 200),
+          pain_point_ar: txt(a.pain_point_ar, 350),
+          desire_ar: txt(a.desire_ar, 350),
+          objection_handler_ar: txt(a.objection_handler_ar, 350),
+        }))
+        .filter((a) => a.segment_ar)
+    : [];
+  const adVariants = Array.isArray(raw.ad_variants)
+    ? raw.ad_variants
+        .filter((v) => v && typeof v === 'object' && !Array.isArray(v))
+        .slice(0, 8)
+        .map((v) => ({
+          platform: txt(v.platform, 80),
+          angle_ar: txt(v.angle_ar, 180),
+          hook_3s_ar: txt(v.hook_3s_ar, 300),
+          headline_ar: txt(v.headline_ar, 220),
+          primary_text_ar: txt(v.primary_text_ar, 1000),
+          cta_ar: txt(v.cta_ar, 120),
+          visual_direction_ar: txt(v.visual_direction_ar, 450),
+        }))
+        .filter((v) => v.headline_ar || v.primary_text_ar)
+    : [];
+  const channelPlan = Array.isArray(raw.channel_plan)
+    ? raw.channel_plan
+        .filter((c) => c && typeof c === 'object' && !Array.isArray(c))
+        .slice(0, 8)
+        .map((c) => ({
+          channel: txt(c.channel, 100),
+          budget_share_pct:
+            typeof c.budget_share_pct === 'number' && Number.isFinite(c.budget_share_pct)
+              ? Math.max(0, Math.min(100, Math.round(c.budget_share_pct)))
+              : null,
+          funnel_stage: txt(c.funnel_stage, 60),
+          objective_ar: txt(c.objective_ar, 300),
+        }))
+        .filter((c) => c.channel)
+    : [];
+  const positioning_ar = txt(raw.positioning_ar, 800);
+  const content_calendar_7d = listStr(raw.content_calendar_7d, 10, 400);
+  const tracking_and_kpis = listStr(raw.tracking_and_kpis, 10, 350);
+  const ab_tests = listStr(raw.ab_tests, 8, 350);
+  if (!positioning_ar && !audiences.length && !adVariants.length && !channelPlan.length) {
+    return null;
+  }
+  return {
+    positioning_ar,
+    target_audiences: audiences,
+    ad_variants: adVariants,
+    channel_plan: channelPlan,
+    content_calendar_7d,
+    tracking_and_kpis,
+    ab_tests,
+  };
+}
+
 function normalizeStructuredOutput(rawText) {
   const cleaned = stripCodeFences(rawText);
   let parsed = null;
@@ -72,6 +139,7 @@ function normalizeStructuredOutput(rawText) {
       confidence: 0.5,
       citations: [],
       limitations: ['المخرجات لم تتبع صيغة JSON بالكامل وتم تحويلها بأمان للمراجعة البشرية.'],
+      campaign_blueprint: null,
       structuredValid: false,
     };
   }
@@ -84,6 +152,7 @@ function normalizeStructuredOutput(rawText) {
   const rawConf = typeof parsed.confidence === 'number' && Number.isFinite(parsed.confidence)
     ? Math.max(0, Math.min(1, parsed.confidence))
     : 0.7;
+  const campaign_blueprint = sanitizeCampaignBlueprint(parsed.campaign_blueprint);
   return {
     summary_ar:
       typeof parsed.summary_ar === 'string' && parsed.summary_ar.trim()
@@ -95,6 +164,7 @@ function normalizeStructuredOutput(rawText) {
     confidence: Number(rawConf.toFixed(2)),
     citations: strList(parsed.citations, 12),
     limitations: strList(parsed.limitations, 8),
+    ...(campaign_blueprint ? { campaign_blueprint } : {}),
     structuredValid: true,
   };
 }

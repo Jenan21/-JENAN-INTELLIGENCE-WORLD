@@ -51,6 +51,36 @@ function makeMockGeminiFetch(captured = [], responseOverride = null) {
                     confidence: 0.94,
                     citations: ['[1]'],
                     limitations: ['التحليل استشاري محكوم بمدخلات المهمة فقط.'],
+                    campaign_blueprint: {
+                      positioning_ar: 'منصة ذكاء أعمال سعودية تعيد بناء هوامش الربح بدقة تشغيلية مثبتة.',
+                      target_audiences: [
+                        {
+                          segment_ar: 'ملاك منشآت التجزئة والمطاعم في السعودية',
+                          pain_point_ar: 'تسرّب المبيعات والمخزون دون رؤية يومية واضحة',
+                          desire_ar: 'قرارات سريعة ترفع الربحية الصافية بثقة',
+                          objection_handler_ar: 'تقارير حقيقية من بيانات منشأتك دون أرقام مفترضة',
+                        },
+                      ],
+                      ad_variants: [
+                        {
+                          platform: 'Snapchat',
+                          angle_ar: 'PAS — كشف التسرب الخفي',
+                          hook_3s_ar: 'هل تعرف كم يخسرك فرعك الأضعف أسبوعيًا دون أن تشعر؟',
+                          headline_ar: 'اكشف خبايا مبيعاتك ومخزونك خلال دقائق',
+                          primary_text_ar: 'ارفع بيانات مبيعاتك ومشترياتك في جنان برو واحصل على تشخيص فوري للفروع والهوامش بتوصيات عملية جاهزة للتنفيذ.',
+                          cta_ar: 'ابدأ التشخيص الآن',
+                          visual_direction_ar: 'لقطة سريعة للوحة أرقام متباينة باللون الياقوتي ثم تحولها لخطة إنقاذ واضحة',
+                        },
+                      ],
+                      channel_plan: [
+                        { channel: 'Snapchat', budget_share_pct: 40, funnel_stage: 'TOFU', objective_ar: 'انتشار وجذب ملاك المنشآت' },
+                        { channel: 'Google Search', budget_share_pct: 35, funnel_stage: 'BOFU', objective_ar: 'اصطياد نية البحث المباشر' },
+                        { channel: 'Instagram', budget_share_pct: 25, funnel_stage: 'MOFU', objective_ar: 'إعادة استهداف وإثبات القيمة' },
+                      ],
+                      content_calendar_7d: ['اليوم 1: إطلاق فيديو خطاف التسرب المالي على سناب شات وتيك توك'],
+                      tracking_and_kpis: ['ربط UTM موحد + Pixel + CAPI لقياس CPA وجودة العملاء المحتملين'],
+                      ab_tests: ['اختبار خطاف الخسارة الصامتة مقابل خطاف مضاعفة الهامش'],
+                    },
                   }),
                 },
               ],
@@ -313,14 +343,19 @@ test('Pilot Trio production ends locked in CERTIFIED_READY; LIVE runs only after
     // Non-owner rejected
     assert.throws(() => provisionPilotTrio(db, {}, { owner: ADMIN }), /SUPER_ADMIN/);
 
-    // Provision all 3 robots: MUST end in CERTIFIED_READY with launch locked
+    // Provision all 4 robots (Trio + ELITE Marketing & Advertising): MUST end in CERTIFIED_READY with launch locked
     const first = provisionPilotTrio(db, { env: { JENAN_GEMINI_API_KEY: FAKE_GEMINI_KEY } }, { owner: OWNER });
-    assert.equal(first.provisioned.length, 3);
+    assert.equal(first.provisioned.length, 4);
     assert.ok(first.provisioned.every((r) => r.created === true && r.state === 'CERTIFIED_READY'));
     assert.equal(first.overview.status, 'PRODUCED_LOCKED');
     assert.equal(first.overview.approvedProvider, APPROVED_LOWEST_COST_PROVIDER);
     assert.equal(first.overview.providerConfigured, true);
-    assert.equal(first.overview.activeReadyCount, 3);
+    assert.equal(first.overview.activeReadyCount, 4);
+    const marketingRobot = first.overview.robots.find((r) => r.slotKey === 'marketing_advertising');
+    assert.ok(marketingRobot);
+    assert.equal(marketingRobot.modelKey, 'gemini-2.5-pro');
+    assert.equal(marketingRobot.academyLevel, 'ELITE');
+    assert.equal(marketingRobot.pipeline.grantCount, 3);
     assert.equal(first.overview.controls.intelligenceCenterEntered, false);
     assert.equal(first.overview.controls.launchAuthorized, false);
     assert.equal(first.overview.controls.liveExecutionEnabled, false);
@@ -339,9 +374,9 @@ test('Pilot Trio production ends locked in CERTIFIED_READY; LIVE runs only after
     assert.ok(second.provisioned.every((r) => r.created === false));
 
     const snapAfterProvision = privateFactorySnapshot(db);
-    assert.equal(snapAfterProvision.executableRobotsProducedByThisFactory, 3);
-    assert.equal(snapAfterProvision.pilotTrioProvisioned, 3);
-    assert.equal(snapAfterProvision.certifiedCandidates, 3);
+    assert.equal(snapAfterProvision.executableRobotsProducedByThisFactory, 4);
+    assert.equal(snapAfterProvision.pilotTrioProvisioned, 4);
+    assert.equal(snapAfterProvision.certifiedCandidates, 4);
     assert.equal(snapAfterProvision.externalModelCalls, 0);
 
     // 1. DRY_RUN works safely with 0 spend before launch
@@ -420,9 +455,13 @@ test('Pilot Trio production ends locked in CERTIFIED_READY; LIVE runs only after
       assert.ok(liveRun.actualCostMicroUsd > 0);
       assert.ok(liveRun.missionRunId);
       assert.equal(liveRun.output.structuredValid, true);
+      if (spec.slotKey === 'marketing_advertising') {
+        assert.ok(liveRun.output.campaign_blueprint?.ad_variants?.length >= 1);
+        assert.equal(liveRun.knowledgeRefs.length, 3);
+      }
     }
-    assert.equal(captured.length, 3);
-    assert.equal(privateFactorySnapshot(db).externalModelCalls, 3);
+    assert.equal(captured.length, 4);
+    assert.equal(privateFactorySnapshot(db).externalModelCalls, 4);
 
     // 5. Failed upstream call releases reserved budget cleanly
     const beforeFailSpent = getPilotBudgetStatus(db).todaySpentMicroUsd;
@@ -531,15 +570,15 @@ test('Loopback HTTP owner bridge enforces portal auth, owner ID match, center-en
     });
     assert.equal(wrongOwnerRes.status, 403);
 
-    // Provision Pilot Trio via authorized owner bridge client -> PRODUCED_LOCKED
+    // Provision Pilot Trio + ELITE Marketing via authorized owner bridge client -> PRODUCED_LOCKED
     const provisioned = await pilotClient.provision({ actor: OWNER });
     assert.equal(provisioned.overview.status, 'PRODUCED_LOCKED');
-    assert.equal(provisioned.overview.activeReadyCount, 3);
+    assert.equal(provisioned.overview.activeReadyCount, 4);
     assert.equal(provisioned.overview.controls.launchAuthorized, false);
 
     // Overview honestly shows PRODUCED_AWAITING_OWNER_LAUNCH (NOT launched!)
     const afterProvision = await overviewClient.getOverview();
-    assert.equal(afterProvision.factory.executableRobotsProducedByThisFactory, 3);
+    assert.equal(afterProvision.factory.executableRobotsProducedByThisFactory, 4);
     assert.equal(afterProvision.components.find((c) => c.key === 'fleet')?.status, 'PRODUCED_AWAITING_OWNER_LAUNCH');
     assert.equal(afterProvision.components.find((c) => c.key === 'pilot_trio')?.status, 'PRODUCED_LOCKED');
 

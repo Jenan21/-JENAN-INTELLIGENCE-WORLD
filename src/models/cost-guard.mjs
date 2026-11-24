@@ -20,7 +20,7 @@ export const DEFAULT_BUDGET_CONFIG = Object.freeze({
   approvedProvider: APPROVED_LOWEST_COST_PROVIDER,
   dailyCapMicroUsd: 5_000_000,   // $5.00 / UTC day
   perRunCapMicroUsd: 250_000,    // $0.25 / run
-  maxOutputTokens: 2048,
+  maxOutputTokens: 4096,
   killSwitchEngaged: false,
   liveExecutionEnabled: false,
   launchAuthorized: false,
@@ -49,6 +49,21 @@ export const PROVIDER_PRICING_CATALOG = Object.freeze([
     qualityScore: 93,
     averageLatencyMs: 1100,
     capabilities: Object.freeze(['arabic', 'json', 'commercial', 'security', 'operations', 'audit', 'analysis']),
+    approvedAsPrimary: true,
+  }),
+  Object.freeze({
+    provider: 'gemini',
+    modelKey: 'gemini-2.5-pro',
+    displayName: 'Google Gemini 2.5 Pro (أعلى خبرة وكفاءة — نخبة التسويق والإعلان)',
+    tier: 'ELITE_REASONING',
+    inputCostPerMillionMicroUsd: 1_250_000,  // $1.25 / 1M tokens
+    outputCostPerMillionMicroUsd: 10_000_000,// $10.00 / 1M tokens
+    qualityScore: 98,
+    averageLatencyMs: 2200,
+    capabilities: Object.freeze([
+      'arabic', 'json', 'marketing', 'advertising', 'creative',
+      'copywriting', 'growth', 'commercial', 'security', 'analysis',
+    ]),
     approvedAsPrimary: true,
   }),
   Object.freeze({
@@ -462,7 +477,7 @@ export function authorizePilotLaunch(db, input, actor) {
         db,
         "SELECT COUNT(*) AS n FROM pilot_trio_robots WHERE state IN ('CERTIFIED_READY','ACTIVE_PILOT')",
       ).n;
-      if (produced < 3) {
+      if (produced < 4) {
         throw new DomainError('PILOT_TRIO_PRODUCTION_INCOMPLETE', 409);
       }
     }

@@ -21,6 +21,7 @@ import { ensureGeneticRuntimeSchema } from './genetic-runtime.mjs';
 import { ensurePilotTaskWorkflowSchema } from '../orchestration/pilot-task-workflow.mjs';
 import { ensureMissionEngineSchema } from '../orchestration/mission-engine.mjs';
 import { ensureOperationsMonitorSchema } from '../monitoring/operations-monitor.mjs';
+import { ensurePilotTrioSchema } from './pilot-trio.mjs';
 
 export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensureAcademySchema(db);
@@ -42,6 +43,7 @@ export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensurePilotTaskWorkflowSchema(db);
   ensureMissionEngineSchema(db);
   ensureOperationsMonitorSchema(db);
+  ensurePilotTrioSchema(db);
   return Object.freeze({ initialized: true, serverStarted: false, robotsActivated: 0,
     externalModelCalls: 0, automaticTasks: false });
 }
@@ -84,8 +86,10 @@ export function privateFactorySnapshot(db,{securityDb=db}={}) {
     backupRecords: count('ops_backup_records'),
     restoreDrills: count('ops_restore_drills'),
     evaluationFeedback: count('ops_evaluation_feedback'),
-    executableRobotsProducedByThisFactory: 0,
+    pilotTrioProvisioned: count('pilot_trio_robots'),
+    pilotTrioRuns: count('pilot_trio_runs'),
+    executableRobotsProducedByThisFactory: db.prepare("SELECT COUNT(*) AS n FROM pilot_trio_robots WHERE state IN ('CERTIFIED_READY','ACTIVE_PILOT')").get().n,
     automaticTasksStarted: 0,
-    externalModelCalls: 0,
+    externalModelCalls: db.prepare("SELECT COUNT(*) AS n FROM pilot_trio_runs WHERE mode='LIVE_MODEL' AND status='COMPLETED'").get().n,
   });
 }

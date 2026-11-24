@@ -12,6 +12,17 @@ import {
 } from './core.mjs';
 import {initializePrivateFactoryStore, privateFactorySnapshot} from './factory/index.mjs';
 import {stageAuthenticatedRobotOrder} from './factory/bridge-intake.mjs';
+import {
+  provisionPilotTrio,
+  getPilotTrioOverview,
+  executePilotRobotMission,
+  setPilotRobotStatus,
+  updatePilotBudgetControls,
+  recordIntelligenceCenterEntry,
+  authorizePilotLaunch,
+  revokePilotLaunch,
+} from './factory/pilot-trio.mjs';
+import {GeneticRuntimeError} from './factory/genetic-runtime.mjs';
 import {createWorldImmunity} from './security/world-immunity.mjs';
 import {createControlAuthority} from './security/control-authority.mjs';
 import {openImmunityStore} from './security/immunity-store.mjs';
@@ -75,7 +86,9 @@ function send(res, status, data, extra = {}) {
   res.end(payload);
 }
 function fail(res, error) {
-  const status = (error instanceof DomainError || error instanceof PrelaunchLockedError) ? error.status : 500;
+  const status = (error instanceof DomainError || error instanceof PrelaunchLockedError || error instanceof GeneticRuntimeError)
+    ? error.status
+    : 500;
   if (status === 500) console.error('Private server error:', error);
   send(res, status, { error: status === 500 ? 'Internal error' : error.message });
 }
@@ -143,6 +156,21 @@ export function createServer(options = {}) {
   // but cannot mint a separate owner browser session with the portal bearer.
   const disableLegacyOwnerAuth = options.disableLegacyOwnerAuth === true || process.env.NODE_ENV === 'production';
   const enforcePrelaunchLock = options.prelaunchLock === true || process.env.JENAN_PRELAUNCH_LOCK === '1';
+  const pilotTrioLivePermitted = options.allowPilotTrioLive === true || process.env.JENAN_PILOT_TRIO_ENABLED === '1';
+  const expectedOwnerUserId = (options.ownerUserId ?? process.env.JENAN_INTELLIGENCE_OWNER_USER_ID ?? '').trim() || null;
+  const modelFetchImpl = options.modelFetchImpl ?? globalThis.fetch;
+  const modelEnv = options.modelEnv ?? process.env;
+  const resolvePortalActor = (body) => {
+    const actor = body?.actor;
+    if (!actor || typeof actor !== 'object' || actor.role !== 'SUPER_ADMIN' || typeof actor.id !== 'string' || !actor.id.trim()) {
+      throw new DomainError('SUPER_ADMIN owner actor is required', 403);
+    }
+    const actorId = actor.id.trim();
+    if (expectedOwnerUserId && !safeEqual(actorId, expectedOwnerUserId)) {
+      throw new DomainError('Owner actor identity mismatch', 403);
+    }
+    return { id: actorId, role: 'SUPER_ADMIN' };
+  };
   let worldGateway = null;
   let immunity = null;
   let securityDb = db;
@@ -282,13 +310,15 @@ export function createServer(options = {}) {
           quarantined: securityDb.prepare("SELECT COUNT(*) AS n FROM immunity_worlds WHERE mode='QUARANTINED'").get().n,
           verifying: securityDb.prepare("SELECT COUNT(*) AS n FROM immunity_worlds WHERE mode='VERIFYING'").get().n,
         } : { enforcement:'OFF' };
+        const pilotTrio = getPilotTrioOverview(db, { env: modelEnv });
         return send(res, 200, {
-          name: 'JENAN INTELLIGENCE WORLD', version: '0.2.0-bridge',
+          name: 'JENAN INTELLIGENCE WORLD', version: '0.3.0-pilot-trio',
           source: 'private-local-engine', observedAt: new Date().toISOString(),
           overview: getOverview(db), recentOrders, recentExperiments,
           immunity: immuneSummary,
           factory: privateFactorySnapshot(db, { securityDb }),
           readiness: prelaunchReadiness(),
+          pilotTrio,
           components: [
             { key: 'bridge', label: 'جسر الطلبات والعوالم', status: 'PROTOTYPE' },
             { key: 'sales', label: 'المبيعات والتوريد', status: 'PROTOTYPE' },
@@ -300,9 +330,66 @@ export function createServer(options = {}) {
             { key: 'documents', label: 'إدارة المعرفة والوثائق والسجلات', status: 'LOCAL_ENGINE' },
             { key: 'immunity', label: 'منظومة المناعة والتشفير والصلاحيات', status: worldGateway ? 'ENFORCED' : 'LOCAL_ENGINE' },
             { key: 'monitoring', label: 'التقييم والمراقبة والتحسين المستمر', status: 'LOCAL_ENGINE' },
-            { key: 'fleet', label: 'تصنيع وتشغيل روبوتات حقيقية', status: 'NOT_BUILT' },
+            { key: 'pilot_trio', label: 'ثلاثي Pilot Trio الحقيقي (التجاري + التقني الأمني + التشغيلي)', status: pilotTrio.status },
+            { key: 'fleet', label: 'تصنيع وتشغيل روبوتات حقيقية', status: pilotTrio.activeReadyCount === 0 ? 'NOT_BUILT' : pilotTrio.controls.launchAuthorized ? 'PILOT_ACTIVE' : 'PRODUCED_AWAITING_OWNER_LAUNCH' },
           ],
         });
+      }
+      if (path.startsWith('/api/bridge/owner/pilot-trio')) {
+        if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
+        const auth = req.headers.authorization || '';
+        const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+        if (!safeEqual(token, portalKey)) return send(res, 401, { error: 'Unauthorized portal' });
+        if (req.method === 'GET' && path === '/api/bridge/owner/pilot-trio') {
+          return send(res, 200, getPilotTrioOverview(db, { env: modelEnv }));
+        }
+        if (req.method === 'POST') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          if (path === '/api/bridge/owner/pilot-trio/provision') {
+            const provisioned = provisionPilotTrio(
+              db,
+              { validityDays: b.validityDays, env: modelEnv },
+              { owner: actor },
+            );
+            return send(res, 201, provisioned);
+          }
+          if (path === '/api/bridge/owner/pilot-trio/enter-center') {
+            const controls = recordIntelligenceCenterEntry(db, actor, { source: b.source });
+            return send(res, 200, { controls, overview: getPilotTrioOverview(db, { env: modelEnv }) });
+          }
+          if (path === '/api/bridge/owner/pilot-trio/launch') {
+            const controls = authorizePilotLaunch(
+              db,
+              { explicitLaunchOrder: b.explicitLaunchOrder, commandPhrase: b.commandPhrase },
+              actor,
+            );
+            return send(res, 200, { controls, overview: getPilotTrioOverview(db, { env: modelEnv }) });
+          }
+          if (path === '/api/bridge/owner/pilot-trio/revoke-launch') {
+            const controls = revokePilotLaunch(db, b.reason, actor);
+            return send(res, 200, { controls, overview: getPilotTrioOverview(db, { env: modelEnv }) });
+          }
+          if (path === '/api/bridge/owner/pilot-trio/controls') {
+            const controls = updatePilotBudgetControls(db, b, actor);
+            return send(res, 200, { controls, overview: getPilotTrioOverview(db, { env: modelEnv }) });
+          }
+          if (path === '/api/bridge/owner/pilot-trio/robot-state') {
+            const robot = setPilotRobotStatus(db, b.slotKey, b.state, actor);
+            return send(res, 200, { robot, overview: getPilotTrioOverview(db, { env: modelEnv }) });
+          }
+          if (path === '/api/bridge/owner/pilot-trio/execute') {
+            if (b.mode === 'LIVE' && enforcePrelaunchLock && !pilotTrioLivePermitted) {
+              throw new PrelaunchLockedError();
+            }
+            const runResult = await executePilotRobotMission(db, b, actor, {
+              fetchImpl: modelFetchImpl,
+              env: modelEnv,
+            });
+            return send(res, 200, { run: runResult, overview: getPilotTrioOverview(db, { env: modelEnv }) });
+          }
+        }
+        return send(res, 404, { error: 'Route unavailable' });
       }
       if (path.startsWith('/api/bridge/')) {
         const auth = req.headers.authorization || '';
@@ -361,6 +448,7 @@ export function createServer(options = {}) {
       if (req.method === 'GET' && path === '/api/admin/navigation') return send(res, 200, { businessAdminUrl });
       if (req.method === 'GET' && path === '/api/admin/readiness') return send(res, 200, prelaunchReadiness());
       if (req.method === 'GET' && path === '/api/admin/factory') return send(res, 200, privateFactorySnapshot(db, { securityDb }));
+      if (req.method === 'GET' && path === '/api/admin/pilot-trio') return send(res, 200, getPilotTrioOverview(db, { env: modelEnv }));
       if (req.method === 'GET' && path === '/api/admin/overview') return send(res, 200, getOverview(db));
       if (req.method === 'GET' && path === '/api/admin/orders') return send(res, 200, listOrders(db));
       if (req.method === 'GET' && path === '/api/admin/knowledge') return send(res, 200, listKnowledge(db));
@@ -369,6 +457,37 @@ export function createServer(options = {}) {
       if (req.method === 'POST') {
         if (enforcePrelaunchLock) assertApiPreparationLock(req.method, path);
         const b = await requestBody(req);
+        const localOwner = { id: expectedOwnerUserId || 'owner', role: 'SUPER_ADMIN' };
+        if (path === '/api/admin/pilot-trio/provision') {
+          return send(res, 201, provisionPilotTrio(db, { validityDays: b.validityDays, env: modelEnv }, { owner: localOwner }));
+        }
+        if (path === '/api/admin/pilot-trio/enter-center') {
+          const controls = recordIntelligenceCenterEntry(db, localOwner, { source: 'local-intelligence-dashboard' });
+          return send(res, 200, { controls, overview: getPilotTrioOverview(db, { env: modelEnv }) });
+        }
+        if (path === '/api/admin/pilot-trio/launch') {
+          const controls = authorizePilotLaunch(db, { explicitLaunchOrder: b.explicitLaunchOrder, commandPhrase: b.commandPhrase }, localOwner);
+          return send(res, 200, { controls, overview: getPilotTrioOverview(db, { env: modelEnv }) });
+        }
+        if (path === '/api/admin/pilot-trio/revoke-launch') {
+          const controls = revokePilotLaunch(db, b.reason, localOwner);
+          return send(res, 200, { controls, overview: getPilotTrioOverview(db, { env: modelEnv }) });
+        }
+        if (path === '/api/admin/pilot-trio/controls') {
+          const controls = updatePilotBudgetControls(db, b, localOwner);
+          return send(res, 200, { controls, overview: getPilotTrioOverview(db, { env: modelEnv }) });
+        }
+        if (path === '/api/admin/pilot-trio/robot-state') {
+          const robot = setPilotRobotStatus(db, b.slotKey, b.state, localOwner);
+          return send(res, 200, { robot, overview: getPilotTrioOverview(db, { env: modelEnv }) });
+        }
+        if (path === '/api/admin/pilot-trio/execute') {
+          if (b.mode === 'LIVE' && enforcePrelaunchLock && !pilotTrioLivePermitted) {
+            throw new PrelaunchLockedError();
+          }
+          const runResult = await executePilotRobotMission(db, b, localOwner, { fetchImpl: modelFetchImpl, env: modelEnv });
+          return send(res, 200, { run: runResult, overview: getPilotTrioOverview(db, { env: modelEnv }) });
+        }
         if (path === '/api/admin/sales/route') return send(res, 200, routeSales(db, b.orderId));
         if (path === '/api/admin/manufacturing/ready') return send(res, 200, manufacturingReady(db, b.orderId));
         if (path === '/api/admin/inventory') return send(res, 201, addInventory(db, b));

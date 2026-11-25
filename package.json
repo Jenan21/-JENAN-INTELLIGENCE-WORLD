@@ -16,6 +16,7 @@
     "knowledge:stage": "node scripts/stage-business-knowledge.mjs --apply",
     "test:genetic": "node --test tests/genetic-runtime.test.mjs tests/genetic-runtime-integration.test.mjs",
     "security:monitor-once": "node scripts/monitor-worlds.mjs",
-    "security:verify": "node --test tests/world-immunity.test.mjs tests/gateway-admission.test.mjs tests/health-monitor.test.mjs tests/immunity-store.test.mjs tests/immunity-http.test.mjs tests/verified-fallback.test.mjs tests/control-authority.test.mjs tests/audit-checkpoint.test.mjs"
+    "security:verify": "node --test tests/world-immunity.test.mjs tests/gateway-admission.test.mjs tests/health-monitor.test.mjs tests/immunity-store.test.mjs tests/immunity-http.test.mjs tests/verified-fallback.test.mjs tests/control-authority.test.mjs tests/audit-checkpoint.test.mjs",
+    "owner:hash-password": "node scripts/hash-owner-password.mjs"
   }
 }

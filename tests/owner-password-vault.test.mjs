@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { createServer } from '../src/server.mjs';
 import { listAudit, openStore } from '../src/core.mjs';
 import { generateKey } from '../src/security/crypto-envelope.mjs';
@@ -295,3 +297,25 @@ test('owner password vault fails closed when JENAN_ENCRYPTION=on has no keyring'
     await ctx.close();
   }
 });
+
+test('owner:hash-password CLI refuses argv secrets, rejects weak input, and emits verifiable scrypt hash via stdin', { timeout: 15000 }, () => {
+  const scriptPath = fileURLToPath(new URL('../scripts/hash-owner-password.mjs', import.meta.url));
+  assert.throws(
+    () => execFileSync(process.execPath, [scriptPath, 'ArgSecret#2026!'], { encoding: 'utf8', stdio: 'pipe' }),
+    (err) => err?.status === 2 && /Refused: do not pass passwords/.test(String(err?.stderr ?? err?.message)),
+  );
+  assert.throws(
+    () => execFileSync(process.execPath, [scriptPath], { input: 'weak\n', encoding: 'utf8', stdio: 'pipe' }),
+    (err) => err?.status === 1 && !String(err?.stderr ?? '').includes('weak'),
+  );
+  const strong = 'CliBootstrapPass#2026!';
+  const out = execFileSync(process.execPath, [scriptPath], {
+    input: `${strong}\n`,
+    encoding: 'utf8',
+    stdio: 'pipe',
+  }).trim();
+  assert.ok(out.startsWith(`${OWNER_PASSWORD_ALGORITHM}$`));
+  assert.ok(!out.includes(strong));
+  assert.equal(verifyOwnerPasswordHash(out, strong), true);
+});
+

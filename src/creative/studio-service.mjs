@@ -234,6 +234,14 @@ export async function generateCreativeAssetPack(
   const contactLine = cleanText(input?.contactLine, 'contactLine', 120);
   const qrUrl = cleanText(input?.qrUrl, 'qrUrl', 500);
   const artPrompt = cleanText(input?.artPrompt, 'artPrompt', 1200);
+  const decodeOptionalImage = (raw) => {
+    if (typeof raw !== 'string' || !raw.trim()) return null;
+    const cleaned = raw.trim().replace(/^data:image\/[a-z+]+;base64,/i, '');
+    if (cleaned.length > 4_000_000) throw new DomainError('Optional embedded image exceeds size limit', 413);
+    return Buffer.from(cleaned, 'base64');
+  };
+  const brandLogoBuffer = decodeOptionalImage(input?.brandLogoBase64);
+  const productImageBuffer = decodeOptionalImage(input?.productImageBase64);
   const bullets = Array.isArray(input?.bullets)
     ? input.bullets.filter((b) => typeof b === 'string' && b.trim()).map((b) => b.trim().slice(0, 100)).slice(0, 3)
     : [];
@@ -324,6 +332,8 @@ export async function generateCreativeAssetPack(
       ctaText,
       contactLine,
       qrUrl,
+      brandLogoBuffer,
+      productImageBuffer,
     });
 
     const producePdf = format.isPrint || includePdfAlways;

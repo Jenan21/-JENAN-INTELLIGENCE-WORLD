@@ -105,6 +105,8 @@ export async function compositeCreativeArtwork({
   ctaText = '',
   contactLine = '',
   qrUrl = '',
+  brandLogoBuffer = null,
+  productImageBuffer = null,
 }) {
   const { width, height, isPrint, bleedMm, safeMarginMm, dpi } = format;
   const isRtl = language !== 'en';
@@ -195,7 +197,24 @@ export async function compositeCreativeArtwork({
 
   let cursorY = padTop + contentPad + Math.round(minDim * 0.015);
 
-  // 1. Header Brand Lockup + Optional Offer Badge
+  // 1. Header Brand Lockup (with optional real Brand Logo image) + Optional Offer Badge
+  let brandTextAnchorX = anchorX;
+  if (brandLogoBuffer && Buffer.isBuffer(brandLogoBuffer) && brandLogoBuffer.length > 0) {
+    try {
+      const logoBox = Math.max(44, Math.round(minDim * 0.068));
+      const cleanLogo = await sharp(brandLogoBuffer)
+        .resize(logoBox, logoBox, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+        .png()
+        .toBuffer();
+      const logoImg = await loadImage(cleanLogo);
+      const lx = isRtl ? anchorX - logoBox : anchorX;
+      ctx.drawImage(logoImg, lx, cursorY - Math.round(logoBox * 0.18), logoBox, logoBox);
+      brandTextAnchorX = isRtl ? lx - Math.round(minDim * 0.018) : lx + logoBox + Math.round(minDim * 0.018);
+    } catch {
+      // Ignore malformed optional logo safely
+    }
+  }
+
   const brandSize = Math.max(18, Math.round(minDim * 0.028));
   ctx.font = `700 ${brandSize}px ${bodyFont}`;
   ctx.fillStyle = theme.accent;
@@ -204,7 +223,7 @@ export async function compositeCreativeArtwork({
     : isRtl
       ? brandTagAr || brandName
       : brandName || brandTagAr;
-  ctx.fillText(brandLine, anchorX, cursorY);
+  ctx.fillText(brandLine, brandTextAnchorX, cursorY);
 
   // Offer badge pill on opposite corner of header row
   if (offerBadge && offerBadge.trim()) {
@@ -363,6 +382,33 @@ export async function compositeCreativeArtwork({
       ctx.fillStyle = theme.textSecondary;
       ctx.fillText('SCAN QR', qX + boxSize / 2, qY - Math.round(minDim * 0.022));
       ctx.restore();
+    }
+  }
+
+  if (productImageBuffer && Buffer.isBuffer(productImageBuffer) && productImageBuffer.length > 0) {
+    try {
+      const prodW = Math.round(innerW * (isWide ? 0.34 : 0.38));
+      const prodH = Math.round(innerH * (isWide ? 0.56 : 0.28));
+      const cleanProd = await sharp(productImageBuffer)
+        .resize(prodW, prodH, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+        .png()
+        .toBuffer();
+      const prodImg = await loadImage(cleanProd);
+      const px = isRtl ? contentX : contentX + contentW - prodW;
+      const py = isWide
+        ? padTop + Math.round((innerH - prodH) / 2)
+        : bottomLimitY - prodH - Math.round(minDim * 0.16);
+      ctx.save();
+      roundRectPath(ctx, px - 10, py - 10, prodW + 20, prodH + 20, Math.round(minDim * 0.022));
+      ctx.fillStyle = theme.isLight ? 'rgba(255,255,255,0.72)' : 'rgba(6,24,48,0.62)';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = theme.surfaceBorder;
+      ctx.stroke();
+      ctx.drawImage(prodImg, px, py, prodW, prodH);
+      ctx.restore();
+    } catch {
+      // Ignore malformed optional product image safely
     }
   }
 

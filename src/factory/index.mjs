@@ -25,6 +25,7 @@ import { ensurePilotTrioSchema } from './pilot-trio.mjs';
 import { ensureOwnerPasswordSchema } from '../security/owner-password.mjs';
 import { ensureCreativeStudioSchema } from '../creative/studio-service.mjs';
 import { ensureAcademyClassificationSchema } from '../academy/classifications.mjs';
+import { ensureEngineGatewaySchema } from '../engines/engine-gateway.mjs';
 
 export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensureAcademySchema(db);
@@ -50,6 +51,7 @@ export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensurePilotTrioSchema(db);
   ensureOwnerPasswordSchema(db);
   ensureCreativeStudioSchema(db);
+  ensureEngineGatewaySchema(db);
   return Object.freeze({ initialized: true, serverStarted: false, robotsActivated: 0,
     externalModelCalls: 0, automaticTasks: false });
 }
@@ -98,6 +100,13 @@ export function privateFactorySnapshot(db,{securityDb=db}={}) {
     pilotTrioProvisioned: count('pilot_trio_robots'),
     pilotTrioRuns: count('pilot_trio_runs'),
     creativeStudioAssets: count('creative_studio_assets'),
+    centralEngineJobs: count('engine_jobs'),
+    centralEngineArtifacts: count('engine_artifacts'),
+    brandKits: count('brand_kits'),
+    socialAccounts: count('social_accounts'),
+    scheduledSocialPosts: count('social_posts'),
+    adCampaignDrafts: count('marketing_ad_campaigns'),
+    landingPages: count('marketing_landing_pages'),
     executableRobotsProducedByThisFactory: db.prepare("SELECT COUNT(*) AS n FROM pilot_trio_robots WHERE state IN ('CERTIFIED_READY','ACTIVE_PILOT')").get().n,
     automaticTasksStarted: 0,
     externalModelCalls: db.prepare("SELECT COUNT(*) AS n FROM pilot_trio_runs WHERE mode='LIVE_MODEL' AND status='COMPLETED'").get().n,

@@ -268,3 +268,102 @@ test('Bulkhead Per-Engine-Type Isolation: killing Software pool NEVER interrupts
     rmSync(rootMkt, { recursive: true, force: true });
   }
 });
+
+test('Concurrency Backpressure Guard & Real Prometheus/JSON Live Telemetry protect isolated pools from overload', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'jenan-pool-bp-'));
+  let releaseFirst;
+  const firstEntered = new Promise((r) => {
+    releaseFirst = r;
+  });
+  let finishFirst;
+  const holdFirst = new Promise((r) => {
+    finishFirst = r;
+  });
+
+  let callIndex = 0;
+  const slowExec = async (_db, args) => {
+    callIndex += 1;
+    if (callIndex === 1) {
+      releaseFirst();
+      await holdFirst;
+    }
+    return {
+      jobId: 'bp-job-1',
+      world: args.world,
+      engine: args.engine,
+      operation: args.operation,
+      status: 'COMPLETED',
+      replayed: false,
+      durationMs: 15,
+      output: { ok: true },
+      artifacts: [],
+      createdAt: new Date().toISOString(),
+    };
+  };
+
+  const worker = createEnginesWorkerServer({
+    pool: 'software',
+    dbPath: ':memory:',
+    storageRoot: root,
+    ownerBridgeSecret: OWNER_BRIDGE_SECRET,
+    ownerUserId: 'owner-uid',
+    enforceImmunity: false,
+    sweepIntervalMs: 0,
+    maxConcurrentJobs: 1,
+    executeEngineJobImpl: slowExec,
+    worldTokensJSON: JSON.stringify({ software: SW_TOKEN }),
+  });
+  await new Promise((r) => worker.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${worker.server.address().port}`;
+
+  try {
+    // Launch job #1 which holds the single concurrency slot
+    const req1 = fetch(`${base}/api/owner/engines/execute`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${OWNER_BRIDGE_SECRET}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        actor: { id: 'owner-uid', role: 'SUPER_ADMIN' },
+        engine: 'pdf',
+        operation: 'capabilities',
+      }),
+    });
+    await firstEntered;
+
+    // Launch job #2 while slot 1/1 is occupied -> MUST receive 503 Backpressure + Retry-After!
+    const res2 = await fetch(`${base}/api/owner/engines/execute`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${OWNER_BRIDGE_SECRET}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        actor: { id: 'owner-uid', role: 'SUPER_ADMIN' },
+        engine: 'pdf',
+        operation: 'capabilities',
+      }),
+    });
+    assert.equal(res2.status, 503);
+    assert.equal(res2.headers.get('retry-after'), '3');
+
+    // Release job #1 -> completes cleanly
+    finishFirst();
+    const res1 = await req1;
+    assert.equal(res1.status, 201);
+
+    // Check real Prometheus + JSON telemetry endpoints
+    const promRes = await fetch(`${base}/api/owner/engines/metrics`, {
+      headers: { authorization: `Bearer ${OWNER_BRIDGE_SECRET}` },
+    });
+    assert.equal(promRes.status, 200);
+    const promText = await promRes.text();
+    assert.ok(promText.includes('jenan_engine_pool_jobs_total{pool="software",outcome="completed"} 1'));
+    assert.ok(promText.includes('jenan_engine_pool_jobs_total{pool="software",outcome="backpressure_rejected"} 1'));
+
+    const health = await (await fetch(`${base}/healthz`)).json();
+    assert.equal(health.telemetry.completedCount, 1);
+    assert.equal(health.telemetry.backpressureRejectedCount, 1);
+    assert.equal(health.telemetry.peakInFlightJobs, 1);
+    assert.ok(health.telemetry.memoryRssMb > 0);
+  } finally {
+    await new Promise((r) => worker.server.close(r));
+    worker.db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

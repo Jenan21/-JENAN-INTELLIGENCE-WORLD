@@ -1,21 +1,19 @@
 /**
  * JENAN CORE ENGINES — Standalone Isolated Operational Engines Worker Server
- * with Per-Engine-Type Bulkhead Isolation (`software` | `design` | `marketing` | `all`).
+ * with Per-Engine-Type Bulkhead Isolation, Concurrency Backpressure & Live Telemetry.
  *
- * Bulkhead Isolation Architecture:
- * - Each engine category can run in its OWN independent OS process / container,
- *   port, SQLite scratch database, and temporary artifact directory:
- *     * `software`  (default port 4321): ONLY `pdf`, `sheets`, `docs`, `files`
- *     * `design`    (default port 4322): ONLY `creative`, `brand`, `brochure`, `documents`
- *     * `marketing` (default port 4323): ONLY `social`, `ads`, `web`
- *     * `all`       (default port 4319): All 11 engines (local dev convenience)
- * - If `software` pool crashes or is overloaded by heavy PDF/ZIP uploads,
- *   `design` and `marketing` pools stay 100% online and unaffected — and the
- *   Sovereign Intelligence World Vault (`src/server.mjs`) is NEVER touched!
- * - ZERO access to Owner Password Vault, Robot Factory, Pilot Trio, Academy,
- *   682 Genes, or paid LLM API keys.
- * - Automatic TTL cleanup (`purgeExpiredEngineArtifacts`) + `?consume=1`
- *   stateless wipe-on-download.
+ * World-Class Production Safeguards:
+ * - Bulkhead Pools (`software:4321`, `design:4322`, `marketing:4323`, or `all:4319`):
+ *   Each engine type runs in its OWN OS process / container, scratch SQLite DB,
+ *   and temp artifact storage. A crash or CPU spike in one pool NEVER affects others.
+ * - Concurrency Limiter & Backpressure (`maxConcurrentJobs`): prevents memory
+ *   exhaustion under burst traffic by returning `503` + `Retry-After` cleanly.
+ * - Per-Job Execution Timeout (`jobTimeoutMs`): prevents runaway jobs from
+ *   holding worker slots indefinitely.
+ * - Real Live Telemetry (zero fabricated numbers): in-flight count, peak in-flight,
+ *   p50/p95 latency ring buffer, backpressure rejections, real process RSS/heap MB,
+ *   uptime seconds, and Prometheus-compatible `/api/owner/engines/metrics`.
+ * - ZERO access to Owner Password Vault, Robot Academy, 682 Genes, or paid LLM keys.
  */
 import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
@@ -49,6 +47,7 @@ export const ENGINE_WORKER_PROFILES = Object.freeze({
     nameAr: 'بيئة محركات عالم البرمجيات المعزولة (PDF / Excel / Word / Files)',
     nameEn: 'Isolated Software Engines Pool',
     defaultPort: 4321,
+    defaultMaxConcurrency: 6,
     engines: Object.freeze(['pdf', 'sheets', 'docs', 'files']),
   }),
   design: Object.freeze({
@@ -56,6 +55,7 @@ export const ENGINE_WORKER_PROFILES = Object.freeze({
     nameAr: 'بيئة محركات التصميم والهوية والمطبوعات المعزولة (شعارات / بروشورات / خطابات / سيرة ذاتية / 300 DPI)',
     nameEn: 'Isolated Design, Brand & Documents Pool',
     defaultPort: 4322,
+    defaultMaxConcurrency: 4,
     engines: Object.freeze(['creative', 'brand', 'brochure', 'documents']),
   }),
   marketing: Object.freeze({
@@ -63,6 +63,7 @@ export const ENGINE_WORKER_PROFILES = Object.freeze({
     nameAr: 'بيئة محركات التسويق والمواقع المعزولة (سوشيال / إعلانات وUTM / صفحات هبوط وSEO)',
     nameEn: 'Isolated Marketing, Social & Web Pool',
     defaultPort: 4323,
+    defaultMaxConcurrency: 8,
     engines: Object.freeze(['social', 'ads', 'web']),
   }),
   all: Object.freeze({
@@ -70,6 +71,7 @@ export const ENGINE_WORKER_PROFILES = Object.freeze({
     nameAr: 'ورشة المحركات الشاملة (كافة المحركات الـ 11 — وضع موحد)',
     nameEn: 'Unified Isolated Engines Worker',
     defaultPort: 4319,
+    defaultMaxConcurrency: 8,
     engines: Object.freeze(Object.keys(CENTRAL_ENGINE_CATALOG)),
   }),
 });
@@ -213,6 +215,112 @@ function filterCatalogForPool(catalog, profile) {
   };
 }
 
+function percentile(sortedAsc, p) {
+  if (!sortedAsc.length) return 0;
+  const idx = Math.min(sortedAsc.length - 1, Math.max(0, Math.ceil((p / 100) * sortedAsc.length) - 1));
+  return sortedAsc[idx];
+}
+
+function createPoolTelemetry(poolName, maxConcurrentJobs) {
+  const startedAtMs = Date.now();
+  const latencies = [];
+  const MAX_SAMPLES = 200;
+  let inFlightJobs = 0;
+  let peakInFlightJobs = 0;
+  let completedCount = 0;
+  let failedCount = 0;
+  let timedOutCount = 0;
+  let backpressureRejectedCount = 0;
+
+  return {
+    tryAcquire() {
+      if (inFlightJobs >= maxConcurrentJobs) {
+        backpressureRejectedCount += 1;
+        return false;
+      }
+      inFlightJobs += 1;
+      if (inFlightJobs > peakInFlightJobs) peakInFlightJobs = inFlightJobs;
+      return true;
+    },
+    release(durationMs, ok, timedOut = false) {
+      inFlightJobs = Math.max(0, inFlightJobs - 1);
+      if (ok) completedCount += 1;
+      else failedCount += 1;
+      if (timedOut) timedOutCount += 1;
+      if (Number.isFinite(durationMs) && durationMs >= 0) {
+        latencies.push(Math.round(durationMs));
+        if (latencies.length > MAX_SAMPLES) latencies.shift();
+      }
+    },
+    snapshot() {
+      const sorted = [...latencies].sort((a, b) => a - b);
+      const mem = process.memoryUsage();
+      return {
+        pool: poolName,
+        uptimeSeconds: Math.floor((Date.now() - startedAtMs) / 1000),
+        maxConcurrentJobs,
+        inFlightJobs,
+        peakInFlightJobs,
+        completedCount,
+        failedCount,
+        timedOutCount,
+        backpressureRejectedCount,
+        latencySamples: sorted.length,
+        p50Ms: percentile(sorted, 50),
+        p95Ms: percentile(sorted, 95),
+        maxMs: sorted.length ? sorted[sorted.length - 1] : 0,
+        memoryRssMb: Number((mem.rss / (1024 * 1024)).toFixed(1)),
+        heapUsedMb: Number((mem.heapUsed / (1024 * 1024)).toFixed(1)),
+      };
+    },
+    toPrometheus() {
+      const s = this.snapshot();
+      const lbl = `pool="${poolName}"`;
+      return [
+        '# HELP jenan_engine_pool_jobs_total Total engine executions by outcome',
+        '# TYPE jenan_engine_pool_jobs_total counter',
+        `jenan_engine_pool_jobs_total{${lbl},outcome="completed"} ${s.completedCount}`,
+        `jenan_engine_pool_jobs_total{${lbl},outcome="failed"} ${s.failedCount}`,
+        `jenan_engine_pool_jobs_total{${lbl},outcome="timed_out"} ${s.timedOutCount}`,
+        `jenan_engine_pool_jobs_total{${lbl},outcome="backpressure_rejected"} ${s.backpressureRejectedCount}`,
+        '# HELP jenan_engine_pool_in_flight Current concurrent in-flight engine jobs',
+        '# TYPE jenan_engine_pool_in_flight gauge',
+        `jenan_engine_pool_in_flight{${lbl}} ${s.inFlightJobs}`,
+        `jenan_engine_pool_max_concurrency{${lbl}} ${s.maxConcurrentJobs}`,
+        '# HELP jenan_engine_pool_latency_ms Observed latency percentiles in milliseconds',
+        '# TYPE jenan_engine_pool_latency_ms gauge',
+        `jenan_engine_pool_latency_ms{${lbl},quantile="0.5"} ${s.p50Ms}`,
+        `jenan_engine_pool_latency_ms{${lbl},quantile="0.95"} ${s.p95Ms}`,
+        `jenan_engine_pool_latency_ms{${lbl},quantile="1.0"} ${s.maxMs}`,
+        '# HELP jenan_engine_pool_memory_rss_mb Process resident set size in megabytes',
+        '# TYPE jenan_engine_pool_memory_rss_mb gauge',
+        `jenan_engine_pool_memory_rss_mb{${lbl}} ${s.memoryRssMb}`,
+        `jenan_engine_pool_uptime_seconds{${lbl}} ${s.uptimeSeconds}`,
+      ].join('\n') + '\n';
+    },
+  };
+}
+
+async function withTimeout(promise, timeoutMs) {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return promise;
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          const err = new DomainError(`Engine execution timed out after ${timeoutMs}ms`, 504);
+          err.isTimeout = true;
+          reject(err);
+        }, timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /**
  * Creates a standalone Isolated Operational Engines Worker server bound strictly
  * to one engine pool (`software`, `design`, `marketing`, or `all`).
@@ -250,6 +358,20 @@ export function createEnginesWorkerServer(options = {}) {
   const expectedOwnerUserId = (options.ownerUserId ?? process.env.JENAN_INTELLIGENCE_OWNER_USER_ID ?? '').trim() || null;
   const artifactTtlMs = Number.isFinite(options.artifactTtlMs) ? options.artifactTtlMs : 30 * 60_000;
   const dailyQuotaOverride = options.dailyQuotaOverride;
+  const maxConcurrentJobs = Math.max(
+    1,
+    Math.min(
+      64,
+      Number(options.maxConcurrentJobs ?? process.env.JENAN_ENGINES_MAX_CONCURRENCY ?? profile.defaultMaxConcurrency) ||
+        profile.defaultMaxConcurrency,
+    ),
+  );
+  const jobTimeoutMs = Math.max(
+    1_000,
+    Math.min(120_000, Number(options.jobTimeoutMs ?? process.env.JENAN_ENGINES_JOB_TIMEOUT_MS ?? 45_000) || 45_000),
+  );
+  const telemetry = createPoolTelemetry(profile.pool, maxConcurrentJobs);
+  const executeImpl = options.executeEngineJobImpl ?? executeEngineJob;
 
   // Strip paid AI keys from worker env so isolated workers NEVER hold LLM credentials
   const rawEnv = options.env ?? process.env;
@@ -326,6 +448,35 @@ export function createEnginesWorkerServer(options = {}) {
     return { id: actorId, role: 'SUPER_ADMIN' };
   };
 
+  async function runGuardedExecution(jobArgs) {
+    assertMountedOnPool(jobArgs.engine);
+    if (!telemetry.tryAcquire()) {
+      const err = new DomainError(
+        `Isolated pool '${profile.pool}' at concurrency capacity (${maxConcurrentJobs}); retry shortly`,
+        503,
+      );
+      err.retryAfter = '3';
+      throw err;
+    }
+    const t0 = Date.now();
+    try {
+      const result = await withTimeout(
+        executeImpl(db, jobArgs, {
+          storageRoot,
+          creativeStorageRoot,
+          ...(dailyQuotaOverride !== undefined ? { dailyQuotaOverride } : {}),
+          env: workerEnv,
+        }),
+        jobTimeoutMs,
+      );
+      telemetry.release(Date.now() - t0, true, false);
+      return result;
+    } catch (err) {
+      telemetry.release(Date.now() - t0, false, Boolean(err?.isTimeout));
+      throw err;
+    }
+  }
+
   const sweepIntervalMs = Number.isFinite(options.sweepIntervalMs) ? options.sweepIntervalMs : 5 * 60_000;
   let sweepTimer = null;
   if (artifactTtlMs > 0 && sweepIntervalMs > 0) {
@@ -348,7 +499,7 @@ export function createEnginesWorkerServer(options = {}) {
         return send(res, 200, {
           status: 'ok',
           service: 'jenan-core-engines-worker',
-          version: '1.1.0-bulkhead-pools',
+          version: '1.2.0-world-class-bulkhead',
           pool: profile.pool,
           poolNameAr: profile.nameAr,
           mountedEngines: [...profile.engines],
@@ -356,6 +507,7 @@ export function createEnginesWorkerServer(options = {}) {
           vaultRoutesExposed: false,
           aiKeysPresent: false,
           artifactTtlMinutes: Math.round(artifactTtlMs / 60_000),
+          telemetry: telemetry.snapshot(),
           observedAt: new Date().toISOString(),
         });
       }
@@ -371,10 +523,23 @@ export function createEnginesWorkerServer(options = {}) {
           ? path.slice('/api/bridge/owner/engines'.length)
           : path.slice('/api/owner/engines'.length);
 
+        if (req.method === 'GET' && subPath === '/metrics') {
+          if (url.searchParams.get('format') === 'json') {
+            return send(res, 200, { pool: profile.pool, telemetry: telemetry.snapshot(), storage: getEngineGatewayMetrics(db) });
+          }
+          const body = telemetry.toPrometheus();
+          res.writeHead(200, {
+            'content-type': 'text/plain; version=0.0.4; charset=utf-8',
+            'content-length': Buffer.byteLength(body),
+            'cache-control': 'no-store',
+          });
+          res.end(body);
+          return;
+        }
         if (req.method === 'GET' && (subPath === '/overview' || subPath === '/catalog')) {
           return send(res, 200, {
             service: 'JENAN CORE ENGINES WORKER',
-            version: '1.1.0-bulkhead-pools',
+            version: '1.2.0-world-class-bulkhead',
             pool: profile.pool,
             poolNameAr: profile.nameAr,
             mountedEngines: [...profile.engines],
@@ -383,6 +548,7 @@ export function createEnginesWorkerServer(options = {}) {
             aiKeysPresent: false,
             artifactTtlMinutes: Math.round(artifactTtlMs / 60_000),
             observedAt: new Date().toISOString(),
+            telemetry: telemetry.snapshot(),
             catalog: filterCatalogForPool(getCentralEngineCatalog(db, { world: 'owner' }), profile),
             metrics: getEngineGatewayMetrics(db),
             recentJobs: listEngineJobs(db, { world: 'owner', limit: 25 }),
@@ -396,24 +562,14 @@ export function createEnginesWorkerServer(options = {}) {
         if (req.method === 'POST' && subPath === '/execute') {
           const b = await readJsonBody(req, MAX_ENGINE_HTTP_BODY_BYTES);
           const actor = resolveOwnerActor(b);
-          assertMountedOnPool(b.engine);
-          const result = await executeEngineJob(
-            db,
-            {
-              world: 'owner',
-              engine: b.engine,
-              operation: b.operation,
-              payload: b.payload ?? {},
-              actor,
-              idempotencyKey: b.idempotencyKey ?? null,
-            },
-            {
-              storageRoot,
-              creativeStorageRoot,
-              ...(dailyQuotaOverride !== undefined ? { dailyQuotaOverride } : {}),
-              env: workerEnv,
-            },
-          );
+          const result = await runGuardedExecution({
+            world: 'owner',
+            engine: b.engine,
+            operation: b.operation,
+            payload: b.payload ?? {},
+            actor,
+            idempotencyKey: b.idempotencyKey ?? null,
+          });
           return send(res, result.replayed ? 200 : 201, { ...result, pool: profile.pool });
         }
         if (req.method === 'POST' && subPath === '/purge-expired') {
@@ -487,24 +643,14 @@ export function createEnginesWorkerServer(options = {}) {
         if (req.method === 'POST' && subPath === '/execute') {
           const input = await readJsonBody(req, MAX_ENGINE_HTTP_BODY_BYTES);
           if (admitted) worldGateway.assertActive(admitted);
-          assertMountedOnPool(input.engine);
-          const result = await executeEngineJob(
-            db,
-            {
-              world,
-              engine: input.engine,
-              operation: input.operation,
-              payload: input.payload ?? {},
-              actor: { id: `world:${world}`, role: 'WORLD_SERVICE' },
-              idempotencyKey: input.idempotencyKey ?? null,
-            },
-            {
-              storageRoot,
-              creativeStorageRoot,
-              ...(dailyQuotaOverride !== undefined ? { dailyQuotaOverride } : {}),
-              env: workerEnv,
-            },
-          );
+          const result = await runGuardedExecution({
+            world,
+            engine: input.engine,
+            operation: input.operation,
+            payload: input.payload ?? {},
+            actor: { id: `world:${world}`, role: 'WORLD_SERVICE' },
+            idempotencyKey: input.idempotencyKey ?? null,
+          });
           if (admitted) worldGateway.assertActive(admitted);
           return send(res, result.replayed ? 200 : 201, { ...result, pool: profile.pool });
         }
@@ -540,7 +686,12 @@ export function createEnginesWorkerServer(options = {}) {
       // Hard isolation: EVERY sovereign Intelligence World route returns 404!
       return send(res, 404, { error: 'Route unavailable' });
     } catch (err) {
-      if (!res.headersSent) fail(res, err);
+      if (!res.headersSent) {
+        if (err?.retryAfter) {
+          return send(res, err.status || 503, { error: err.message }, { 'retry-after': err.retryAfter });
+        }
+        fail(res, err);
+      }
     }
   });
 
@@ -548,7 +699,7 @@ export function createEnginesWorkerServer(options = {}) {
     if (sweepTimer) clearInterval(sweepTimer);
   });
 
-  return { server, db, securityDb, storageRoot, profile };
+  return { server, db, securityDb, storageRoot, profile, telemetry };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -563,7 +714,20 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) {
     throw new Error('Invalid JENAN_ENGINES_PORT');
   }
-  const { server } = createEnginesWorkerServer({ pool: poolKey });
+  const { server, db } = createEnginesWorkerServer({ pool: poolKey });
+  const shutdown = () => {
+    server.close(() => {
+      try {
+        db.close();
+      } catch {
+        // ignore
+      }
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 8_000).unref();
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
   server.listen(port, host, () => {
     console.log(`JENAN CORE ENGINES WORKER [pool=${poolKey}] listening on http://${host}:${port}`);
   });

@@ -1,0 +1,129 @@
+# Production Bulkhead Isolation Topology for JENAN CORE ENGINES.
+# Each engine type runs in a DEDICATED, hardware-bounded, read-only container with its own tmpfs
+# scratch space and ZERO shared secrets with the Sovereign Intelligence World Vault!
+#
+# Usage (behind private mTLS Nginx proxy deploy/nginx/jenan-engines-worker.conf):
+#   docker compose -f deploy/docker-compose.isolated-pools.yml up -d
+services:
+  engines-software:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.engines-worker
+    container_name: jenan-engines-software
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 1536m
+    cpus: "1.5"
+    tmpfs:
+      - /tmp/jenan-engine:rw,noexec,nosuid,size=512m
+    environment:
+      NODE_ENV: production
+      JENAN_ENGINE_POOL: software
+      JENAN_ENGINES_BIND_HOST: "127.0.0.1"
+      JENAN_ENGINES_PORT: "4321"
+      JENAN_ENGINES_MAX_CONCURRENCY: "6"
+      JENAN_ENGINES_JOB_TIMEOUT_MS: "45000"
+      JENAN_ENGINES_DB_PATH: /tmp/jenan-engine/software.sqlite
+      JENAN_ENGINES_STORAGE_ROOT: /tmp/jenan-engine/artifacts
+      JENAN_IMMUNITY_DB_PATH: /run/jenan-immunity/immunity.sqlite
+      JENAN_WORLD_IMMUNITY_ENFORCE: "1"
+      JENAN_INTELLIGENCE_OWNER_USER_ID: "${JENAN_INTELLIGENCE_OWNER_USER_ID}"
+      JENAN_ENGINES_OWNER_SECRET: "${JENAN_ENGINES_OWNER_SECRET}"
+      JENAN_WORLD_TOKENS_JSON: "${JENAN_WORLD_TOKENS_JSON}"
+      JENAN_WORLD_PERMISSIONS_JSON: "${JENAN_WORLD_PERMISSIONS_JSON}"
+    volumes:
+      - jenan_immunity_ro:/run/jenan-immunity:ro
+    networks:
+      - engines_software_net
+
+  engines-design:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.engines-worker
+    container_name: jenan-engines-design
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 2048m
+    cpus: "2.0"
+    tmpfs:
+      - /tmp/jenan-engine:rw,noexec,nosuid,size=768m
+    environment:
+      NODE_ENV: production
+      JENAN_ENGINE_POOL: design
+      JENAN_ENGINES_BIND_HOST: "127.0.0.1"
+      JENAN_ENGINES_PORT: "4322"
+      JENAN_ENGINES_MAX_CONCURRENCY: "4"
+      JENAN_ENGINES_JOB_TIMEOUT_MS: "60000"
+      JENAN_ENGINES_DB_PATH: /tmp/jenan-engine/design.sqlite
+      JENAN_ENGINES_STORAGE_ROOT: /tmp/jenan-engine/artifacts
+      JENAN_IMMUNITY_DB_PATH: /run/jenan-immunity/immunity.sqlite
+      JENAN_WORLD_IMMUNITY_ENFORCE: "1"
+      JENAN_INTELLIGENCE_OWNER_USER_ID: "${JENAN_INTELLIGENCE_OWNER_USER_ID}"
+      JENAN_ENGINES_OWNER_SECRET: "${JENAN_ENGINES_OWNER_SECRET}"
+      JENAN_WORLD_TOKENS_JSON: "${JENAN_WORLD_TOKENS_JSON}"
+      JENAN_WORLD_PERMISSIONS_JSON: "${JENAN_WORLD_PERMISSIONS_JSON}"
+    volumes:
+      - jenan_immunity_ro:/run/jenan-immunity:ro
+    networks:
+      - engines_design_net
+
+  engines-marketing:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.engines-worker
+    container_name: jenan-engines-marketing
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 96
+    mem_limit: 768m
+    cpus: "1.0"
+    tmpfs:
+      - /tmp/jenan-engine:rw,noexec,nosuid,size=256m
+    environment:
+      NODE_ENV: production
+      JENAN_ENGINE_POOL: marketing
+      JENAN_ENGINES_BIND_HOST: "127.0.0.1"
+      JENAN_ENGINES_PORT: "4323"
+      JENAN_ENGINES_MAX_CONCURRENCY: "8"
+      JENAN_ENGINES_JOB_TIMEOUT_MS: "30000"
+      JENAN_ENGINES_DB_PATH: /tmp/jenan-engine/marketing.sqlite
+      JENAN_ENGINES_STORAGE_ROOT: /tmp/jenan-engine/artifacts
+      JENAN_IMMUNITY_DB_PATH: /run/jenan-immunity/immunity.sqlite
+      JENAN_WORLD_IMMUNITY_ENFORCE: "1"
+      JENAN_INTELLIGENCE_OWNER_USER_ID: "${JENAN_INTELLIGENCE_OWNER_USER_ID}"
+      JENAN_ENGINES_OWNER_SECRET: "${JENAN_ENGINES_OWNER_SECRET}"
+      JENAN_WORLD_TOKENS_JSON: "${JENAN_WORLD_TOKENS_JSON}"
+      JENAN_WORLD_PERMISSIONS_JSON: "${JENAN_WORLD_PERMISSIONS_JSON}"
+      JENAN_ENCRYPTION: "${JENAN_ENCRYPTION:-on}"
+      JENAN_ENCRYPTION_KEYS: "${JENAN_ENCRYPTION_KEYS}"
+      JENAN_ENCRYPTION_ACTIVE_KEY: "${JENAN_ENCRYPTION_ACTIVE_KEY}"
+    volumes:
+      - jenan_immunity_ro:/run/jenan-immunity:ro
+    networks:
+      - engines_marketing_net
+
+volumes:
+  jenan_immunity_ro:
+    external: true
+
+networks:
+  engines_software_net:
+    internal: true
+  engines_design_net:
+    internal: true
+  engines_marketing_net:
+    internal: true

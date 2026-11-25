@@ -24,10 +24,12 @@ import { ensureOperationsMonitorSchema } from '../monitoring/operations-monitor.
 import { ensurePilotTrioSchema } from './pilot-trio.mjs';
 import { ensureOwnerPasswordSchema } from '../security/owner-password.mjs';
 import { ensureCreativeStudioSchema } from '../creative/studio-service.mjs';
+import { ensureAcademyClassificationSchema } from '../academy/classifications.mjs';
 
 export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensureAcademySchema(db);
   ensureAcademyCurriculumSchema(db);
+  ensureAcademyClassificationSchema(db);
   ensureAcademyQueueSchema(db);
   ensureCentralKnowledgeSchema(db);
   ensureKnowledgeQualitySchema(db);
@@ -60,6 +62,9 @@ export function privateFactorySnapshot(db,{securityDb=db}={}) {
     academyLessons: count('academy_lessons'),
     academyLabs: count('academy_labs'),
     academySkills: count('academy_skills'),
+    academyClassifications: count('academy_classifications'),
+    academyClassificationEngines: count('academy_classification_engines'),
+    academyClassificationEnrollments: count('academy_classification_enrollments'),
     academyCandidates: count('academy_profiles'),
     certifiedCandidates: db.prepare(`SELECT COUNT(*) AS n FROM academy_profiles p JOIN academy_certifications c
       ON c.profile_id=p.id WHERE p.status='CERTIFIED' AND c.status='CERTIFIED' AND c.expires_at>?`).get(new Date().toISOString()).n,

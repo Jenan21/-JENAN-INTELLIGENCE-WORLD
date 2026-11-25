@@ -27,6 +27,13 @@ import {
   generateCreativeAssetPack,
   readCreativeAssetFile,
 } from './creative/studio-service.mjs';
+import {
+  listAcademyClassifications,
+  getAcademyClassificationDetail,
+  seedAdvertisingMarketingClassification,
+  matchAcademyClassification,
+  enrollRobotInClassification,
+} from './academy/classifications.mjs';
 import {GeneticRuntimeError} from './factory/genetic-runtime.mjs';
 import {createWorldImmunity} from './security/world-immunity.mjs';
 import {createControlAuthority} from './security/control-authority.mjs';
@@ -351,8 +358,9 @@ export function createServer(options = {}) {
         } : { enforcement:'OFF' };
         const pilotTrio = getPilotTrioOverview(db, { env: modelEnv });
         const creativeStudio = getCreativeStudioCatalog(db, { env: modelEnv });
+        const academyClassifications = listAcademyClassifications(db);
         return send(res, 200, {
-          name: 'JENAN INTELLIGENCE WORLD', version: '0.4.0-creative-studio',
+          name: 'JENAN INTELLIGENCE WORLD', version: '0.5.0-advertising-academy',
           source: 'private-local-engine', observedAt: new Date().toISOString(),
           overview: getOverview(db), recentOrders, recentExperiments,
           immunity: immuneSummary,
@@ -360,11 +368,13 @@ export function createServer(options = {}) {
           readiness: prelaunchReadiness(),
           pilotTrio,
           creativeStudio,
+          academyClassifications,
           components: [
             { key: 'bridge', label: 'جسر الطلبات والعوالم', status: 'PROTOTYPE' },
             { key: 'sales', label: 'المبيعات والتوريد', status: 'PROTOTYPE' },
             { key: 'knowledge', label: 'مركز المعلومات الموحد', status: 'LOCAL_ENGINE' },
             { key: 'academy', label: 'الأكاديمية والتدريب والتأهيل', status: 'LOCAL_ENGINE' },
+            { key: 'advertising_academy', label: 'مصنّف الأكاديمية التخصصي: التسويق الإعلاني (مناهج + محركات + طباعة)', status: academyClassifications.advertisingMarketingReady ? 'READY' : 'NOT_PROVISIONED' },
             { key: 'factory', label: 'مصنع الروبوتات وإدارة القوى الرقمية', status: 'LOCAL_ENGINE' },
             { key: 'genetics', label: 'المختبر الجيني وتطوير الروبوتات', status: 'LOCAL_PILOT' },
             { key: 'orchestration', label: 'محركات الذكاء وتوزيع المهام', status: 'LOCAL_ENGINE' },
@@ -376,6 +386,43 @@ export function createServer(options = {}) {
             { key: 'fleet', label: 'تصنيع وتشغيل روبوتات حقيقية', status: pilotTrio.activeReadyCount === 0 ? 'NOT_BUILT' : pilotTrio.controls.launchAuthorized ? 'PILOT_ACTIVE' : 'PRODUCED_AWAITING_OWNER_LAUNCH' },
           ],
         });
+      }
+      if (path.startsWith('/api/bridge/owner/academy')) {
+        if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
+        const auth = req.headers.authorization || '';
+        const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+        if (!safeEqual(token, portalKey)) return send(res, 401, { error: 'Unauthorized portal' });
+        if (req.method === 'GET' && path === '/api/bridge/owner/academy/classifications') {
+          return send(res, 200, listAcademyClassifications(db));
+        }
+        const classMatch = path.match(/^\/api\/bridge\/owner\/academy\/classifications\/([a-z0-9_-]{2,80})$/);
+        if (req.method === 'GET' && classMatch) {
+          const detail = getAcademyClassificationDetail(db, classMatch[1]);
+          if (!detail) return send(res, 404, { error: 'Academy classification not found' });
+          return send(res, 200, detail);
+        }
+        if (req.method === 'POST') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          if (path === '/api/bridge/owner/academy/classifications/match') {
+            return send(res, 200, matchAcademyClassification(db, b));
+          }
+          if (path === '/api/bridge/owner/academy/classifications/advertising_marketing/seed') {
+            return send(res, 201, seedAdvertisingMarketingClassification(db, { owner: actor }));
+          }
+          if (path === '/api/bridge/owner/academy/classifications/advertising_marketing/enroll') {
+            const enrolled = enrollRobotInClassification(
+              db,
+              { ...b, classificationKey: 'advertising_marketing' },
+              actor,
+            );
+            return send(res, 201, {
+              enrollment: enrolled,
+              classifications: listAcademyClassifications(db),
+            });
+          }
+        }
+        return send(res, 404, { error: 'Route unavailable' });
       }
       if (path.startsWith('/api/bridge/owner/creative')) {
         if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
@@ -570,6 +617,7 @@ export function createServer(options = {}) {
       if (req.method === 'GET' && path === '/api/admin/readiness') return send(res, 200, prelaunchReadiness());
       if (req.method === 'GET' && path === '/api/admin/factory') return send(res, 200, privateFactorySnapshot(db, { securityDb }));
       if (req.method === 'GET' && path === '/api/admin/pilot-trio') return send(res, 200, getPilotTrioOverview(db, { env: modelEnv }));
+      if (req.method === 'GET' && path === '/api/admin/academy/classifications') return send(res, 200, listAcademyClassifications(db));
       if (req.method === 'GET' && path === '/api/admin/creative/catalog') return send(res, 200, getCreativeStudioCatalog(db, { env: modelEnv }));
       const localAssetMatch = path.match(/^\/api\/admin\/creative\/assets\/([^/]+)\/([^/]+)$/);
       if (req.method === 'GET' && localAssetMatch) {
@@ -652,6 +700,16 @@ export function createServer(options = {}) {
             env: modelEnv,
           });
           return send(res, 201, pack);
+        }
+        if (path === '/api/admin/academy/classifications/advertising_marketing/seed') {
+          return send(res, 201, seedAdvertisingMarketingClassification(db, { owner: localOwner }));
+        }
+        if (path === '/api/admin/academy/classifications/advertising_marketing/enroll') {
+          return send(
+            res,
+            201,
+            enrollRobotInClassification(db, { ...b, classificationKey: 'advertising_marketing' }, localOwner),
+          );
         }
         if (path === '/api/admin/sales/route') return send(res, 200, routeSales(db, b.orderId));
         if (path === '/api/admin/manufacturing/ready') return send(res, 200, manufacturingReady(db, b.orderId));

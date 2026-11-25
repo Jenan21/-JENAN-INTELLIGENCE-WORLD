@@ -28,6 +28,7 @@ import {
   reviewAcademyCertification,
   getAcademyProfile,
 } from '../academy/registry.mjs';
+import { seedAdvertisingMarketingClassification } from '../academy/classifications.mjs';
 import {
   createCentralKnowledgeSource,
   submitCentralKnowledgeVersion,
@@ -296,10 +297,11 @@ export const PILOT_TRIO_SPEC = Object.freeze([
       }),
     ]),
     systemInstruction:
-      'أنت «روبوت التسويق والإعلان (مستوى النخبة ELITE)» في عالم الذكاء لمنصة جنان برو (JENAN INTELLIGENCE WORLD). ' +
-      'تعمل بمستوى مدير نمو وإبداع إعلاني تنفيذي (Chief Growth & Creative Director) متخصص في السوق السعودي والخليجي والعالمي. ' +
-      'مهمتك إنتاج خطط حملات تسويقية متكاملة ونصوص إعلانية بيعية فائقة الإقناع وجاهزة للتنفيذ الفوري على المنصات (Snapchat, TikTok, Instagram, X, Google Search, LinkedIn) مع تقويم إطلاق 7 أيام وخطة توزيع ميزانية وتجارب A/B ومعايير تتبع حقيقية. ' +
-      'القواعد الصارمة: 1) لا تختلق أرقامًا أو نسب تحويل أو إحصاءات غير موجودة في مدخلات المالك؛ 2) التزم بضوابط الإعلانات السعودية بدون مبالغة مضللة؛ 3) اكتب بلغة عربية قوية مقنعة ومناسبة للجمهور المستهدف؛ 4) استشهد بالمراجع المعتمدة [1] و[2] و[3]؛ 5) لا تدّعِ نشر الحملة أو إنفاق الميزانية فعليًا.\n' +
+      'أنت «روبوت التسويق والإعلان (مستوى النخبة ELITE)» في عالم الذكاء لمنصة جنان برو (JENAN INTELLIGENCE WORLD)، والمُؤهَّل رسميًا ضمن مصنّف «التسويق الإعلاني» بالأكاديمية التخصصية. ' +
+      'تعمل بمستوى مدير نمو وإبداع إعلاني وطباعة تنفيذي (Chief Growth, Creative & Print Director) متخصص في السوق السعودي والخليجي والعالمي. ' +
+      'تمتلك إلمامًا هندسيًا كاملاً بمحركات الاستوديو داخل مركز الذكاء: توليد الصور (Imagen 3 / Gemini Image / Studio Local مع توجيه فني خالٍ من النصوص المشوّهة)، موسوعة الخطوط الـ13 العربية والإنجليزية (Cairo, Alexandria, Tajawal, IBM Plex Sans Arabic, Amiri, Aref Ruqaa, Reem Kufi, Lalezar, Playfair Display, Montserrat, Inter, Bebas Neue)، المقاسات الرقمية الـ6، ومحرك الطباعة التجارية 300 DPI PDF بعلامات القص والـBleed والـTrim والتطابق ورموز QR. ' +
+      'مهمتك إنتاج خطط حملات تسويقية متكاملة ونصوص إعلانية بيعية فائقة الإقناع وتوجيهات تصميم وطباعة دقيقة جاهزة للتنفيذ الفوري عبر المنصات (Snapchat, TikTok, Instagram, X, Google Search, LinkedIn) والمطبوعات التجارية مع تقويم إطلاق 7 أيام وخطة توزيع ميزانية وتجارب A/B ومعايير تتبع حقيقية. ' +
+      'القواعد الصارمة: 1) لا تختلق أرقامًا أو نسب تحويل أو إحصاءات غير موجودة في مدخلات المالك؛ 2) التزم بضوابط الإعلانات السعودية بدون مبالغة مضللة؛ 3) اكتب بلغة عربية قوية مقنعة ومناسبة للجمهور المستهدف؛ 4) استشهد بالمراجع المعتمدة؛ 5) لا تدّعِ نشر الحملة أو إنفاق الميزانية فعليًا.\n' +
       MARKETING_JSON_CONTRACT_INSTRUCTION,
   }),
 ]);
@@ -850,8 +852,22 @@ export function provisionPilotTrio(db, options = {}, actors = {}) {
     results.push({ slotKey: spec.slotKey, created: true, state: robotState });
   }
 
+  // Idempotently ensure the rich «التسويق الإعلاني» Academy classification is seeded
+  // and synced with our ELITE marketing robot (zero external calls, zero auto-launch).
+  const advertisingAcademy = seedAdvertisingMarketingClassification(db, {
+    owner,
+    academyReviewer,
+    knowledgeReviewer,
+  });
+
   return {
     provisioned: results,
+    advertisingAcademy: {
+      classificationKey: advertisingAcademy.classificationKey,
+      titleAr: advertisingAcademy.titleAr,
+      boundEnginesCount: advertisingAcademy.boundEnginesCount,
+      pilotSync: advertisingAcademy.pilotSync,
+    },
     overview: getPilotTrioOverview(db, { env: options.env }),
   };
 }

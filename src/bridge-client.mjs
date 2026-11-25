@@ -114,6 +114,11 @@ export function createPilotTrioPortalClient({ baseUrl, portalToken, fetchImpl, t
     executeMission: (payload) => request('POST', '/api/bridge/owner/pilot-trio/execute', payload),
     getCreativeCatalog: () => request('GET', '/api/bridge/owner/creative/catalog'),
     generateCreativePack: (payload) => request('POST', '/api/bridge/owner/creative/generate', payload),
+    getAcademyClassifications: () => request('GET', '/api/bridge/owner/academy/classifications'),
+    getAcademyClassificationDetail: (key) => request('GET', `/api/bridge/owner/academy/classifications/${encodeURIComponent(key)}`),
+    matchAcademyClassification: (payload) => request('POST', '/api/bridge/owner/academy/classifications/match', payload),
+    seedAdvertisingAcademy: (payload) => request('POST', '/api/bridge/owner/academy/classifications/advertising_marketing/seed', payload),
+    enrollAdvertisingRobot: (payload) => request('POST', '/api/bridge/owner/academy/classifications/advertising_marketing/enroll', payload),
   });
 }
 

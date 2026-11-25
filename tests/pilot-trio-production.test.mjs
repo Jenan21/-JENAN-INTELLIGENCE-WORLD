@@ -355,7 +355,8 @@ test('Pilot Trio production ends locked in CERTIFIED_READY; LIVE runs only after
     assert.ok(marketingRobot);
     assert.equal(marketingRobot.modelKey, 'gemini-2.5-pro');
     assert.equal(marketingRobot.academyLevel, 'ELITE');
-    assert.equal(marketingRobot.pipeline.grantCount, 3);
+    // 3 core ELITE playbooks + 4 Advertising Academy Studio/Font/Print/Image playbooks synced automatically
+    assert.equal(marketingRobot.pipeline.grantCount, 7);
     assert.equal(first.overview.controls.intelligenceCenterEntered, false);
     assert.equal(first.overview.controls.launchAuthorized, false);
     assert.equal(first.overview.controls.liveExecutionEnabled, false);
@@ -457,7 +458,8 @@ test('Pilot Trio production ends locked in CERTIFIED_READY; LIVE runs only after
       assert.equal(liveRun.output.structuredValid, true);
       if (spec.slotKey === 'marketing_advertising') {
         assert.ok(liveRun.output.campaign_blueprint?.ad_variants?.length >= 1);
-        assert.equal(liveRun.knowledgeRefs.length, 3);
+        // 3 core ELITE playbooks + 4 Advertising Academy Creative/Font/Print/Studio playbooks
+        assert.equal(liveRun.knowledgeRefs.length, 7);
       }
     }
     assert.equal(captured.length, 4);

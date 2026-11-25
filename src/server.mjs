@@ -16,6 +16,7 @@ import {createWorldImmunity} from './security/world-immunity.mjs';
 import {createControlAuthority} from './security/control-authority.mjs';
 import {openImmunityStore} from './security/immunity-store.mjs';
 import {createWorldGatewayAdmission} from './security/gateway-admission.mjs';
+import {createOwnerPasswordVault} from './security/owner-password-vault.mjs';
 import {assertApiPreparationLock, prelaunchReadiness, PrelaunchLockedError} from './readiness/prelaunch.mjs';
 
 const MAX_BODY = 120_000;
@@ -197,6 +198,15 @@ export function createServer(options = {}) {
     // Initialize factory schemas without launching any workers, models, or production actions.
     initializePrivateFactoryStore(db, { securityDb });
   }
+  const ownerPasswordVault = createOwnerPasswordVault(securityDb, {
+    auditDb: db,
+    configuredOwnerId: options.ownerUserId ?? process.env.JENAN_INTELLIGENCE_OWNER_USER_ID,
+    bootstrapEnvHash: options.ownerPasswordHash ?? process.env.JENAN_INTELLIGENCE_OWNER_PASSWORD_HASH,
+    encryptionEnv: options.encryptionEnv ?? process.env,
+    maxFailedAttempts: options.ownerPasswordMaxFailedAttempts,
+    lockoutMs: options.ownerPasswordLockoutMs,
+    clock: options.ownerPasswordClock,
+  });
   const html = readFileSync(BASE);
   const server = http.createServer(async (req, res) => {
     try {
@@ -303,6 +313,41 @@ export function createServer(options = {}) {
             { key: 'fleet', label: 'تصنيع وتشغيل روبوتات حقيقية', status: 'NOT_BUILT' },
           ],
         });
+      }
+      // Dedicated server-to-server owner password vault bridge routes.
+      // Authenticated strictly via the portal bearer credential, never browser cookies or world keys.
+      if (path === '/api/bridge/owner/password/status') {
+        if (req.method !== 'GET') return send(res, 405, { error: 'Method not allowed' });
+        if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
+        const auth = req.headers.authorization || '';
+        const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+        if (!safeEqual(token, portalKey)) return send(res, 401, { error: 'Unauthorized portal' });
+        return send(res, 200, ownerPasswordVault.getStatus());
+      }
+      if (path === '/api/bridge/owner/password/verify') {
+        if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed' });
+        if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
+        const auth = req.headers.authorization || '';
+        const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+        if (!safeEqual(token, portalKey)) return send(res, 401, { error: 'Unauthorized portal' });
+        const body = await requestBody(req);
+        const outcome = ownerPasswordVault.verify({ actor: body.actor, password: body.password });
+        return send(res, outcome.status, outcome.body);
+      }
+      if (path === '/api/bridge/owner/password/set') {
+        if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed' });
+        if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
+        const auth = req.headers.authorization || '';
+        const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+        if (!safeEqual(token, portalKey)) return send(res, 401, { error: 'Unauthorized portal' });
+        const body = await requestBody(req);
+        const outcome = ownerPasswordVault.setPassword({
+          actor: body.actor,
+          currentPassword: body.currentPassword,
+          password: body.password,
+          requireCurrentPassword: body.requireCurrentPassword !== false,
+        });
+        return send(res, outcome.status, outcome.body);
       }
       if (path.startsWith('/api/bridge/')) {
         const auth = req.headers.authorization || '';

@@ -13,6 +13,7 @@
     "start:worker:software": "node -e \"process.env.JENAN_ENGINE_POOL='software'; import('./src/engines/worker-server.mjs')\"",
     "start:worker:design": "node -e \"process.env.JENAN_ENGINE_POOL='design'; import('./src/engines/worker-server.mjs')\"",
     "start:worker:marketing": "node -e \"process.env.JENAN_ENGINE_POOL='marketing'; import('./src/engines/worker-server.mjs')\"",
+    "start:pools:all": "node scripts/start-isolated-pools.mjs",
     "dev": "node --watch src/server.mjs",
     "test": "node --test tests/*.test.mjs",
     "verify:catalog": "node scripts/verify-catalog.mjs",

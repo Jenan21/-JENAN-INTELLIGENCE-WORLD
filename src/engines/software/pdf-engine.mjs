@@ -11,7 +11,8 @@
  * - inspect (exact metadata, page dimensions, byte size)
  * - externalToolCapabilities (honestly checks LibreOffice / Ghostscript availability)
  */
-import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
 import { degrees, PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import sharp from 'sharp';
@@ -74,22 +75,33 @@ function toArabicIndicDigits(str) {
 
 let cachedExternalConverters = null;
 
-/** Checks honest OS availability of optional external headless converters (memoized per process). */
+function binaryExistsOnPath(names) {
+  const pathEnv = process.env.PATH || process.env.Path || '';
+  if (!pathEnv) return false;
+  const dirs = pathEnv.split(delimiter).filter(Boolean);
+  const exts = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
+  for (const dir of dirs) {
+    for (const base of names) {
+      for (const ext of exts) {
+        try {
+          if (existsSync(join(dir, base + ext))) return true;
+        } catch {
+          // ignore unreadable PATH segment
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/** Checks honest OS availability of optional external headless converters (non-blocking PATH scan, memoized). */
 export function probeExternalPdfConverters({ forceRefresh = false } = {}) {
   if (cachedExternalConverters && !forceRefresh) {
     return cachedExternalConverters;
   }
-  const probe = (cmd, arg = '--version') => {
-    try {
-      execFileSync(cmd, [arg], { stdio: 'ignore', timeout: 600 });
-      return true;
-    } catch {
-      return false;
-    }
-  };
   cachedExternalConverters = Object.freeze({
-    libreOfficeAvailable: probe('soffice') || probe('libreoffice'),
-    ghostscriptAvailable: probe('gs') || probe('gswin64c'),
+    libreOfficeAvailable: binaryExistsOnPath(['soffice', 'libreoffice']),
+    ghostscriptAvailable: binaryExistsOnPath(['gs', 'gswin64c', 'gswin32c']),
   });
   return cachedExternalConverters;
 }

@@ -1,0 +1,45 @@
+# Hardened Multi-Stage Production Dockerfile for JENAN CORE ENGINES Isolated Pool Workers.
+# Supports running any single Bulkhead pool via JENAN_ENGINE_POOL=software|design|marketing.
+# Security: non-root user, zero devDependencies, zero Intelligence Vault/AI secrets baked in.
+FROM node:22-slim AS deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund
+
+FROM node:22-slim AS runtime
+WORKDIR /app
+
+# Install minimal runtime libs required for sharp / Skia Arabic font rendering
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      fontconfig \
+      fonts-dejavu-core \
+      fonts-noto-core \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV NODE_ENV=production \
+    JENAN_ENGINES_BIND_HOST=127.0.0.1 \
+    JENAN_ENGINE_POOL=software \
+    JENAN_ENGINES_PORT=4321 \
+    JENAN_ENGINES_DB_PATH=/tmp/jenan-engine/worker.sqlite \
+    JENAN_ENGINES_STORAGE_ROOT=/tmp/jenan-engine/artifacts
+
+COPY --from=deps /app/node_modules ./node_modules
+COPY package.json ./
+COPY assets/fonts ./assets/fonts
+COPY src/core.mjs ./src/core.mjs
+COPY src/creative ./src/creative
+COPY src/engines ./src/engines
+COPY src/factory/pilot-trio.mjs ./src/factory/pilot-trio.mjs
+COPY src/models ./src/models
+COPY src/security ./src/security
+
+RUN mkdir -p /tmp/jenan-engine/artifacts && chown -R node:node /tmp/jenan-engine /app
+USER node
+
+EXPOSE 4321 4322 4323
+
+HEALTHCHECK --interval=15s --timeout=4s --start-period=10s --retries=3 \
+  CMD node -e "const p=process.env.JENAN_ENGINES_PORT||4321; fetch('http://127.0.0.1:'+p+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+
+CMD ["node", "src/engines/worker-server.mjs"]

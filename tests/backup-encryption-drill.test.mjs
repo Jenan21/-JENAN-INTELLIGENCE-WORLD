@@ -35,7 +35,7 @@ test('backup-and-restore refuses missing KeyRing (fail closed, no unencrypted SQ
     );
     assert.deepEqual(readdirSync(bDir), []);
   } finally {
-    rmSync(base, { recursive: true, force: true });
+    rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -186,7 +186,7 @@ test('SQLite backup encrypts both DB files + manifest, leaves zero plaintext .sq
     assert.equal(dec.plaintextBytes, 150_000);
     assert.deepEqual(readFileSync(multiChunkOut), largeData);
   } finally {
-    rmSync(base, { recursive: true, force: true });
+    rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 

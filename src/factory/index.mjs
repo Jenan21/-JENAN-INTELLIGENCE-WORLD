@@ -22,6 +22,7 @@ import { ensurePilotTaskWorkflowSchema } from '../orchestration/pilot-task-workf
 import { ensureMissionEngineSchema } from '../orchestration/mission-engine.mjs';
 import { ensureOperationsMonitorSchema } from '../monitoring/operations-monitor.mjs';
 import { ensurePilotTrioSchema } from './pilot-trio.mjs';
+import { ensureOwnerPasswordSchema } from '../security/owner-password.mjs';
 
 export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensureAcademySchema(db);
@@ -44,6 +45,7 @@ export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensureMissionEngineSchema(db);
   ensureOperationsMonitorSchema(db);
   ensurePilotTrioSchema(db);
+  ensureOwnerPasswordSchema(db);
   return Object.freeze({ initialized: true, serverStarted: false, robotsActivated: 0,
     externalModelCalls: 0, automaticTasks: false });
 }

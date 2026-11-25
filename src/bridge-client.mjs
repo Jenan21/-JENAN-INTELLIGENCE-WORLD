@@ -90,6 +90,16 @@ export function createOwnerPortalClient({ baseUrl, portalToken, fetchImpl, timeo
   });
 }
 
+/** Owner-only server-to-server client for irreversible owner password vault operations. */
+export function createOwnerPasswordVaultClient({ baseUrl, portalToken, fetchImpl, timeoutMs } = {}) {
+  const request = makeTransport({ baseUrl, token: portalToken, fetchImpl, timeoutMs });
+  return Object.freeze({
+    getStatus: () => request('GET', '/api/bridge/owner/password/status'),
+    setPassword: (payload) => request('POST', '/api/bridge/owner/password/set', payload),
+    verifyPassword: (payload) => request('POST', '/api/bridge/owner/password/verify', payload),
+  });
+}
+
 /** Owner-only server-to-server client for governed Pilot Trio production, budget controls, and mission runs. */
 export function createPilotTrioPortalClient({ baseUrl, portalToken, fetchImpl, timeoutMs = 28_000 } = {}) {
   const request = makeTransport({ baseUrl, token: portalToken, fetchImpl, timeoutMs });

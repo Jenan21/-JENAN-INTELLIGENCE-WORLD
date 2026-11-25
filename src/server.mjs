@@ -27,6 +27,13 @@ import {createWorldImmunity} from './security/world-immunity.mjs';
 import {createControlAuthority} from './security/control-authority.mjs';
 import {openImmunityStore} from './security/immunity-store.mjs';
 import {createWorldGatewayAdmission} from './security/gateway-admission.mjs';
+import {EnvelopeError} from './security/crypto-envelope.mjs';
+import {
+  getOwnerPasswordStatus,
+  hasOwnerPasswordConfigured,
+  setOwnerPassword,
+  verifyOwnerPassword,
+} from './security/owner-password.mjs';
 import {assertApiPreparationLock, prelaunchReadiness, PrelaunchLockedError} from './readiness/prelaunch.mjs';
 
 const MAX_BODY = 120_000;
@@ -86,6 +93,9 @@ function send(res, status, data, extra = {}) {
   res.end(payload);
 }
 function fail(res, error) {
+  if (error instanceof EnvelopeError) {
+    return send(res, 503, { error: 'Encryption policy unavailable' });
+  }
   const status = (error instanceof DomainError || error instanceof PrelaunchLockedError || error instanceof GeneticRuntimeError)
     ? error.status
     : 500;
@@ -158,6 +168,13 @@ export function createServer(options = {}) {
   const enforcePrelaunchLock = options.prelaunchLock === true || process.env.JENAN_PRELAUNCH_LOCK === '1';
   const pilotTrioLivePermitted = options.allowPilotTrioLive === true || process.env.JENAN_PILOT_TRIO_ENABLED === '1';
   const expectedOwnerUserId = (options.ownerUserId ?? process.env.JENAN_INTELLIGENCE_OWNER_USER_ID ?? '').trim() || null;
+  const ownerPasswordEnv = options.env ?? process.env;
+  const resolveVaultOwnerId = () => {
+    if (expectedOwnerUserId && hasOwnerPasswordConfigured(db, expectedOwnerUserId, { env: ownerPasswordEnv })) {
+      return expectedOwnerUserId;
+    }
+    return hasOwnerPasswordConfigured(db, 'owner', { env: ownerPasswordEnv }) ? 'owner' : (expectedOwnerUserId || 'owner');
+  };
   const modelFetchImpl = options.modelFetchImpl ?? globalThis.fetch;
   const modelEnv = options.modelEnv ?? process.env;
   const resolvePortalActor = (body) => {
@@ -166,6 +183,9 @@ export function createServer(options = {}) {
       throw new DomainError('SUPER_ADMIN owner actor is required', 403);
     }
     const actorId = actor.id.trim();
+    if (process.env.NODE_ENV === 'production' && !expectedOwnerUserId) {
+      throw new DomainError('Owner identity is not configured on production server', 503);
+    }
     if (expectedOwnerUserId && !safeEqual(actorId, expectedOwnerUserId)) {
       throw new DomainError('Owner actor identity mismatch', 403);
     }
@@ -231,6 +251,7 @@ export function createServer(options = {}) {
       const url = new URL(req.url, 'http://localhost');
       const path = url.pathname;
       if (req.method === 'GET' && path === '/') {
+        if (disableLegacyOwnerAuth) return send(res, 404, { error: 'Route unavailable' });
         res.writeHead(200, {
           'content-type': 'text/html; charset=utf-8', 'content-length': html.length,
           'cache-control': 'no-store', 'x-frame-options': 'DENY',
@@ -241,8 +262,20 @@ export function createServer(options = {}) {
         if (disableLegacyOwnerAuth) return send(res, 404, { error: 'Route unavailable' });
         if (!originAllowed(req)) return send(res, 403, { error: 'Same-origin request required' });
         const body = await requestBody(req);
-        if (!safeEqual(body.secret, ownerSecret)) return send(res, 401, { error: 'Invalid credentials' });
-        const session = createSession(db, { userId: 'owner', role: 'SUPER_ADMIN', email: 'owner@jenanpro.sa' });
+        const candidate = typeof body.secret === 'string' ? body.secret : '';
+        const vaultId = resolveVaultOwnerId();
+        let authenticatedOwner = false;
+        if (hasOwnerPasswordConfigured(db, vaultId, { env: ownerPasswordEnv })) {
+          const check = verifyOwnerPassword(db, { ownerId: vaultId, password: candidate }, { env: ownerPasswordEnv });
+          if (check.locked) {
+            return send(res, 429, { error: 'Too many failed attempts. Portal temporarily locked.', retryAfter: check.retryAfterSeconds });
+          }
+          authenticatedOwner = check.verified || safeEqual(candidate, ownerSecret);
+        } else {
+          authenticatedOwner = safeEqual(candidate, ownerSecret);
+        }
+        if (!authenticatedOwner) return send(res, 401, { error: 'Invalid credentials' });
+        const session = createSession(db, { userId: expectedOwnerUserId || 'owner', role: 'SUPER_ADMIN', email: 'owner@jenanpro.sa' });
         const secure = (options.secureCookie ?? process.env.JENAN_REQUIRE_HTTPS === '1') ? '; Secure' : '';
         return send(res, 200, { ok: true }, { 'set-cookie': `jenan_owner=${session.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600${secure}` });
       }
@@ -334,6 +367,46 @@ export function createServer(options = {}) {
             { key: 'fleet', label: 'تصنيع وتشغيل روبوتات حقيقية', status: pilotTrio.activeReadyCount === 0 ? 'NOT_BUILT' : pilotTrio.controls.launchAuthorized ? 'PILOT_ACTIVE' : 'PRODUCED_AWAITING_OWNER_LAUNCH' },
           ],
         });
+      }
+      if (path.startsWith('/api/bridge/owner/password')) {
+        if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
+        const auth = req.headers.authorization || '';
+        const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+        if (!safeEqual(token, portalKey)) return send(res, 401, { error: 'Unauthorized portal' });
+        if (req.method === 'GET' && path === '/api/bridge/owner/password/status') {
+          return send(res, 200, getOwnerPasswordStatus(db, resolveVaultOwnerId(), { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          if (path === '/api/bridge/owner/password/set') {
+            const vaultOwnerId = resolveVaultOwnerId();
+            const resVault = setOwnerPassword(
+              db,
+              {
+                ownerId: vaultOwnerId,
+                password: b.password,
+                currentPassword: b.currentPassword,
+                requireCurrentPassword: b.requireCurrentPassword === true,
+                actor,
+              },
+              { env: ownerPasswordEnv },
+            );
+            return send(res, 200, resVault);
+          }
+          if (path === '/api/bridge/owner/password/verify') {
+            const targetId = hasOwnerPasswordConfigured(db, actor.id, { env: ownerPasswordEnv }) ? actor.id : resolveVaultOwnerId();
+            const check = verifyOwnerPassword(db, { ownerId: targetId, password: b.password }, { env: ownerPasswordEnv });
+            if (check.locked) {
+              return send(res, 429, { verified: false, locked: true, retryAfterSeconds: check.retryAfterSeconds });
+            }
+            if (!check.verified) {
+              return send(res, 401, { verified: false, remainingAttempts: check.remainingAttempts });
+            }
+            return send(res, 200, { verified: true, irreversible: true, source: check.source });
+          }
+        }
+        return send(res, 404, { error: 'Route unavailable' });
       }
       if (path.startsWith('/api/bridge/owner/pilot-trio')) {
         if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
@@ -454,10 +527,27 @@ export function createServer(options = {}) {
       if (req.method === 'GET' && path === '/api/admin/knowledge') return send(res, 200, listKnowledge(db));
       if (req.method === 'GET' && path === '/api/admin/experiments') return send(res, 200, listExperiments(db));
       if (req.method === 'GET' && path === '/api/admin/audit') return send(res, 200, listAudit(db));
+      if (req.method === 'GET' && path === '/api/admin/owner-password') {
+        return send(res, 200, getOwnerPasswordStatus(db, resolveVaultOwnerId(), { env: ownerPasswordEnv }));
+      }
       if (req.method === 'POST') {
         if (enforcePrelaunchLock) assertApiPreparationLock(req.method, path);
         const b = await requestBody(req);
         const localOwner = { id: expectedOwnerUserId || 'owner', role: 'SUPER_ADMIN' };
+        if (path === '/api/admin/owner-password') {
+          const resVault = setOwnerPassword(
+            db,
+            {
+              ownerId: resolveVaultOwnerId(),
+              password: b.password,
+              currentPassword: b.currentPassword,
+              requireCurrentPassword: b.requireCurrentPassword === true,
+              actor: localOwner,
+            },
+            { env: ownerPasswordEnv },
+          );
+          return send(res, 200, resVault);
+        }
         if (path === '/api/admin/pilot-trio/provision') {
           return send(res, 201, provisionPilotTrio(db, { validityDays: b.validityDays, env: modelEnv }, { owner: localOwner }));
         }

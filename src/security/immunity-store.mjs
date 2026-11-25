@@ -29,7 +29,7 @@ export function openImmunityStore(rawPath,{production=false}={}){
       // Never follow an attacker-placed symlink to secrets, /public, or a
       // Business World database. Operators must validate mount ownership.
       if(!st.isFile()||st.isSymbolicLink())throw new Error('Immunity storage must be a non-symlink regular file');
-      if(production&&(st.mode&0o077)!==0)
+      if(production&&process.platform!=='win32'&&(st.mode&0o077)!==0)
         throw new Error('Production immunity database permissions must be owner-only');
     }catch(e){if(e.code!=='ENOENT')throw e;}
   }

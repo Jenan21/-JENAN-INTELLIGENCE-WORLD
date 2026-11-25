@@ -254,10 +254,10 @@ async function runDrill() {
     }, null, 2));
     if (!allPassed) process.exitCode = 1;
   } finally {
-    await new Promise((r) => instance.server.close(r));
-    instance.db.close();
-    instance.securityDb.close();
-    rmSync(stagingRoot, { recursive: true, force: true });
+    await new Promise((r) => instance.server.close(r)).catch(() => {});
+    try { instance.db.close(); } catch { /* already closed */ }
+    try { instance.securityDb.close(); } catch { /* already closed */ }
+    rmSync(stagingRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = prevNodeEnv;
   }

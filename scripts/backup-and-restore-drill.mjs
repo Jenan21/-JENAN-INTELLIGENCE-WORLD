@@ -22,6 +22,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { openStore } from '../src/core.mjs';
 import { initializePrivateFactoryStore } from '../src/factory/index.mjs';
@@ -320,8 +321,8 @@ export function performBackupAndRestoreDrill({
   const immunityAad = `factory|backup|${stamp}|immunity-db`;
   const manifestAad = `factory|backup|${stamp}|manifest`;
 
-  const sourceFactoryDb = openStore(factoryDbPath);
-  const sourceImmunityDb = openImmunityStore(immunityDbPath, { production: true });
+  let sourceFactoryDb = null;
+  let sourceImmunityDb = null;
 
   let sourceFactoryCounts;
   let sourceImmunityCounts;
@@ -330,6 +331,8 @@ export function performBackupAndRestoreDrill({
   let publicKey;
 
   try {
+    sourceFactoryDb = openStore(factoryDbPath);
+    sourceImmunityDb = openImmunityStore(immunityDbPath, { production: true });
     sourceFactoryCounts = tableRowCounts(sourceFactoryDb);
     sourceImmunityCounts = tableRowCounts(sourceImmunityDb);
     sourceWorlds = sourceImmunityDb.prepare('SELECT world, mode, epoch FROM immunity_worlds ORDER BY world ASC').all();
@@ -356,7 +359,7 @@ export function performBackupAndRestoreDrill({
       // 3. Guaranteed zero-wipe and removal of plaintext staging files even if an error occurs
       secureDeleteFile(stagedFactoryPlain);
       secureDeleteFile(stagedImmunityPlain);
-      rmSync(stageDir, { recursive: true, force: true });
+      rmSync(stageDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 });
     }
 
     // Verify zero plaintext .sqlite leftovers in backupDir
@@ -420,9 +423,11 @@ export function performBackupAndRestoreDrill({
       decryptBackupFile(factoryEncFile, restoredFactoryPath, verifiedManifest.factory.headerEnvelope, verifiedManifest.factory.aad, encryptionRing);
       decryptBackupFile(immunityEncFile, restoredImmunityPath, verifiedManifest.immunity.headerEnvelope, verifiedManifest.immunity.aad, encryptionRing);
 
-      const restoredFactoryDb = new DatabaseSync(restoredFactoryPath);
-      const restoredImmunityDb = openImmunityStore(restoredImmunityPath, { production: true });
+      let restoredFactoryDb = null;
+      let restoredImmunityDb = null;
       try {
+        restoredFactoryDb = new DatabaseSync(restoredFactoryPath);
+        restoredImmunityDb = openImmunityStore(restoredImmunityPath, { production: true });
         const factoryIntegrity = integrityOk(restoredFactoryDb);
         const immunityIntegrity = integrityOk(restoredImmunityDb);
         const docChain = verifyDocumentChain(restoredFactoryDb);
@@ -491,21 +496,21 @@ export function performBackupAndRestoreDrill({
           checkpointValid,
         };
       } finally {
-        restoredFactoryDb.close();
-        restoredImmunityDb.close();
+        try { restoredFactoryDb?.close(); } catch { /* ignore */ }
+        try { restoredImmunityDb?.close(); } catch { /* ignore */ }
       }
     } finally {
       secureDeleteFile(restoredFactoryPath);
       secureDeleteFile(restoredImmunityPath);
-      rmSync(restoreDir, { recursive: true, force: true });
+      rmSync(restoreDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 });
     }
   } finally {
-    sourceFactoryDb.close();
-    sourceImmunityDb.close();
+    try { sourceFactoryDb?.close(); } catch { /* ignore */ }
+    try { sourceImmunityDb?.close(); } catch { /* ignore */ }
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
   if (args.includes('--drill')) {
     const base = mkdtempSync(join(tmpdir(), 'jenan-backup-drill-staging-'));
@@ -567,7 +572,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       console.log(JSON.stringify(report, null, 2));
       if (!report.ok) process.exitCode = 1;
     } finally {
-      rmSync(base, { recursive: true, force: true });
+      rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   } else {
     const enc = readFactoryEncryptionConfig(process.env);

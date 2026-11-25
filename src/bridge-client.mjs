@@ -112,6 +112,8 @@ export function createPilotTrioPortalClient({ baseUrl, portalToken, fetchImpl, t
     updateControls: (payload) => request('POST', '/api/bridge/owner/pilot-trio/controls', payload),
     setRobotState: (payload) => request('POST', '/api/bridge/owner/pilot-trio/robot-state', payload),
     executeMission: (payload) => request('POST', '/api/bridge/owner/pilot-trio/execute', payload),
+    getCreativeCatalog: () => request('GET', '/api/bridge/owner/creative/catalog'),
+    generateCreativePack: (payload) => request('POST', '/api/bridge/owner/creative/generate', payload),
   });
 }
 

@@ -649,3 +649,89 @@ export function releasePilotBudget(db, reservationId) {
     return { reservationId, released: true };
   });
 }
+
+/**
+ * Atomic fixed-cost micro-USD reservation for non-token media calls (e.g., Imagen / Gemini Image).
+ * Enforces the EXACT same 2-step Owner Launch Lock, Kill-Switch, per-run cap, and daily UTC cap.
+ */
+export function reserveFixedMicroUsdBudget(
+  db,
+  { runId, slotKey, provider, modelKey, costMicroUsd },
+  actor,
+) {
+  requireSuperAdmin(actor);
+  if (!Number.isSafeInteger(costMicroUsd) || costMicroUsd < 0) {
+    throw new DomainError('Invalid costMicroUsd');
+  }
+  return transact(db, () => {
+    const cfg = ensureConfigRow(db, actor.id);
+    if (!cfg.intelligence_center_entered_at) {
+      throw new DomainError('OWNER_MUST_ENTER_INTELLIGENCE_CENTER_FIRST', 423);
+    }
+    if (!cfg.launch_authorized) {
+      throw new DomainError('PILOT_LAUNCH_NOT_AUTHORIZED', 423);
+    }
+    if (cfg.kill_switch_engaged) {
+      throw new DomainError('PILOT_KILL_SWITCH_ENGAGED', 423);
+    }
+    if (!cfg.live_execution_enabled) {
+      throw new DomainError('PILOT_LIVE_EXECUTION_DISABLED', 403);
+    }
+    if (provider !== cfg.approved_provider) {
+      throw new DomainError(`PROVIDER_NOT_APPROVED:${provider}`, 403);
+    }
+    if (costMicroUsd > cfg.per_run_cap_micro_usd) {
+      throw new DomainError('PER_RUN_SPEND_CAP_EXCEEDED', 402);
+    }
+    const day = utcDay();
+    const spent = get(
+      db,
+      `SELECT COALESCE(SUM(CASE WHEN status='SETTLED' THEN settled_micro_usd WHEN status='RESERVED' THEN reserved_micro_usd ELSE 0 END), 0) AS total
+       FROM pilot_spend_ledger WHERE utc_day=?`,
+      day,
+    ).total;
+    if (spent + costMicroUsd > cfg.daily_cap_micro_usd) {
+      throw new DomainError('DAILY_SPEND_CAP_EXCEEDED', 402);
+    }
+    const id = randomUUID();
+    const at = nowIso();
+    run(
+      db,
+      `INSERT INTO pilot_spend_ledger
+        (id,run_id,utc_day,slot_key,provider,model_key,status,reserved_micro_usd,settled_micro_usd,input_tokens,output_tokens,created_at,settled_at)
+       VALUES(?,?,?,?,?,?,'RESERVED',?,0,0,0,?,NULL)`,
+      id,
+      runId,
+      day,
+      slotKey,
+      provider,
+      modelKey,
+      costMicroUsd,
+      at,
+    );
+    return { reservationId: id, runId, utcDay: day, reservedMicroUsd: costMicroUsd };
+  });
+}
+
+export function settleFixedMicroUsdBudget(db, { reservationId, actualMicroUsd }) {
+  if (!Number.isSafeInteger(actualMicroUsd) || actualMicroUsd < 0) {
+    throw new DomainError('Invalid actualMicroUsd');
+  }
+  return transact(db, () => {
+    const row = get(db, 'SELECT * FROM pilot_spend_ledger WHERE id=?', reservationId);
+    if (!row || row.status !== 'RESERVED') {
+      throw new DomainError('Invalid budget reservation state', 409);
+    }
+    const at = nowIso();
+    run(
+      db,
+      `UPDATE pilot_spend_ledger
+       SET status='SETTLED', settled_micro_usd=?, settled_at=?
+       WHERE id=? AND status='RESERVED'`,
+      actualMicroUsd,
+      at,
+      reservationId,
+    );
+    return { reservationId, actualMicroUsd, settledAt: at };
+  });
+}

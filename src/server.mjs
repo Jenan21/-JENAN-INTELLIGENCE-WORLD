@@ -22,6 +22,11 @@ import {
   authorizePilotLaunch,
   revokePilotLaunch,
 } from './factory/pilot-trio.mjs';
+import {
+  getCreativeStudioCatalog,
+  generateCreativeAssetPack,
+  readCreativeAssetFile,
+} from './creative/studio-service.mjs';
 import {GeneticRuntimeError} from './factory/genetic-runtime.mjs';
 import {createWorldImmunity} from './security/world-immunity.mjs';
 import {createControlAuthority} from './security/control-authority.mjs';
@@ -177,6 +182,7 @@ export function createServer(options = {}) {
   };
   const modelFetchImpl = options.modelFetchImpl ?? globalThis.fetch;
   const modelEnv = options.modelEnv ?? process.env;
+  const creativeStorageRoot = options.creativeStorageRoot;
   const resolvePortalActor = (body) => {
     const actor = body?.actor;
     if (!actor || typeof actor !== 'object' || actor.role !== 'SUPER_ADMIN' || typeof actor.id !== 'string' || !actor.id.trim()) {
@@ -344,14 +350,16 @@ export function createServer(options = {}) {
           verifying: securityDb.prepare("SELECT COUNT(*) AS n FROM immunity_worlds WHERE mode='VERIFYING'").get().n,
         } : { enforcement:'OFF' };
         const pilotTrio = getPilotTrioOverview(db, { env: modelEnv });
+        const creativeStudio = getCreativeStudioCatalog(db, { env: modelEnv });
         return send(res, 200, {
-          name: 'JENAN INTELLIGENCE WORLD', version: '0.3.0-pilot-trio',
+          name: 'JENAN INTELLIGENCE WORLD', version: '0.4.0-creative-studio',
           source: 'private-local-engine', observedAt: new Date().toISOString(),
           overview: getOverview(db), recentOrders, recentExperiments,
           immunity: immuneSummary,
           factory: privateFactorySnapshot(db, { securityDb }),
           readiness: prelaunchReadiness(),
           pilotTrio,
+          creativeStudio,
           components: [
             { key: 'bridge', label: 'جسر الطلبات والعوالم', status: 'PROTOTYPE' },
             { key: 'sales', label: 'المبيعات والتوريد', status: 'PROTOTYPE' },
@@ -363,10 +371,50 @@ export function createServer(options = {}) {
             { key: 'documents', label: 'إدارة المعرفة والوثائق والسجلات', status: 'LOCAL_ENGINE' },
             { key: 'immunity', label: 'منظومة المناعة والتشفير والصلاحيات', status: worldGateway ? 'ENFORCED' : 'LOCAL_ENGINE' },
             { key: 'monitoring', label: 'التقييم والمراقبة والتحسين المستمر', status: 'LOCAL_ENGINE' },
-            { key: 'pilot_trio', label: 'ثلاثي Pilot Trio الحقيقي (التجاري + التقني الأمني + التشغيلي)', status: pilotTrio.status },
+            { key: 'creative_studio', label: 'استوديو التصميم والصور والخطوط والطباعة (Creative & Print Studio)', status: 'READY' },
+            { key: 'pilot_trio', label: 'الروبوتات الحقيقية (التسويق ELITE + التجاري + التقني الأمني + التشغيلي)', status: pilotTrio.status },
             { key: 'fleet', label: 'تصنيع وتشغيل روبوتات حقيقية', status: pilotTrio.activeReadyCount === 0 ? 'NOT_BUILT' : pilotTrio.controls.launchAuthorized ? 'PILOT_ACTIVE' : 'PRODUCED_AWAITING_OWNER_LAUNCH' },
           ],
         });
+      }
+      if (path.startsWith('/api/bridge/owner/creative')) {
+        if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
+        const auth = req.headers.authorization || '';
+        const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+        if (!safeEqual(token, portalKey)) return send(res, 401, { error: 'Unauthorized portal' });
+        if (req.method === 'GET' && path === '/api/bridge/owner/creative/catalog') {
+          return send(res, 200, getCreativeStudioCatalog(db, { env: modelEnv }));
+        }
+        if (req.method === 'POST' && path === '/api/bridge/owner/creative/generate') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          if (b.backgroundMode === 'AI_IMAGE_LIVE' && enforcePrelaunchLock && !pilotTrioLivePermitted) {
+            throw new PrelaunchLockedError();
+          }
+          const pack = await generateCreativeAssetPack(db, b, actor, {
+            ...(creativeStorageRoot ? { storageRoot: creativeStorageRoot } : {}),
+            fetchImpl: modelFetchImpl,
+            env: modelEnv,
+          });
+          return send(res, 201, pack);
+        }
+        const assetMatch = path.match(/^\/api\/bridge\/owner\/creative\/assets\/([^/]+)\/([^/]+)$/);
+        if (req.method === 'GET' && assetMatch) {
+          const fileObj = readCreativeAssetFile(db, assetMatch[1], assetMatch[2], {
+            ...(creativeStorageRoot ? { storageRoot: creativeStorageRoot } : {}),
+          });
+          res.writeHead(200, {
+            'content-type': fileObj.contentType,
+            'content-length': fileObj.buffer.length,
+            'cache-control': 'private, no-store',
+            'x-content-type-options': 'nosniff',
+            'referrer-policy': 'no-referrer',
+            'content-disposition': `inline; filename="${fileObj.fileName}"`,
+          });
+          res.end(fileObj.buffer);
+          return;
+        }
+        return send(res, 404, { error: 'Route unavailable' });
       }
       if (path.startsWith('/api/bridge/owner/password')) {
         if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
@@ -522,6 +570,22 @@ export function createServer(options = {}) {
       if (req.method === 'GET' && path === '/api/admin/readiness') return send(res, 200, prelaunchReadiness());
       if (req.method === 'GET' && path === '/api/admin/factory') return send(res, 200, privateFactorySnapshot(db, { securityDb }));
       if (req.method === 'GET' && path === '/api/admin/pilot-trio') return send(res, 200, getPilotTrioOverview(db, { env: modelEnv }));
+      if (req.method === 'GET' && path === '/api/admin/creative/catalog') return send(res, 200, getCreativeStudioCatalog(db, { env: modelEnv }));
+      const localAssetMatch = path.match(/^\/api\/admin\/creative\/assets\/([^/]+)\/([^/]+)$/);
+      if (req.method === 'GET' && localAssetMatch) {
+        const fileObj = readCreativeAssetFile(db, localAssetMatch[1], localAssetMatch[2], {
+          ...(creativeStorageRoot ? { storageRoot: creativeStorageRoot } : {}),
+        });
+        res.writeHead(200, {
+          'content-type': fileObj.contentType,
+          'content-length': fileObj.buffer.length,
+          'cache-control': 'private, no-store',
+          'x-content-type-options': 'nosniff',
+          'content-disposition': `inline; filename="${fileObj.fileName}"`,
+        });
+        res.end(fileObj.buffer);
+        return;
+      }
       if (req.method === 'GET' && path === '/api/admin/overview') return send(res, 200, getOverview(db));
       if (req.method === 'GET' && path === '/api/admin/orders') return send(res, 200, listOrders(db));
       if (req.method === 'GET' && path === '/api/admin/knowledge') return send(res, 200, listKnowledge(db));
@@ -577,6 +641,17 @@ export function createServer(options = {}) {
           }
           const runResult = await executePilotRobotMission(db, b, localOwner, { fetchImpl: modelFetchImpl, env: modelEnv });
           return send(res, 200, { run: runResult, overview: getPilotTrioOverview(db, { env: modelEnv }) });
+        }
+        if (path === '/api/admin/creative/generate') {
+          if (b.backgroundMode === 'AI_IMAGE_LIVE' && enforcePrelaunchLock && !pilotTrioLivePermitted) {
+            throw new PrelaunchLockedError();
+          }
+          const pack = await generateCreativeAssetPack(db, b, localOwner, {
+            ...(creativeStorageRoot ? { storageRoot: creativeStorageRoot } : {}),
+            fetchImpl: modelFetchImpl,
+            env: modelEnv,
+          });
+          return send(res, 201, pack);
         }
         if (path === '/api/admin/sales/route') return send(res, 200, routeSales(db, b.orderId));
         if (path === '/api/admin/manufacturing/ready') return send(res, 200, manufacturingReady(db, b.orderId));

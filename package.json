@@ -17,5 +17,11 @@
     "test:genetic": "node --test tests/genetic-runtime.test.mjs tests/genetic-runtime-integration.test.mjs",
     "security:monitor-once": "node scripts/monitor-worlds.mjs",
     "security:verify": "node --test tests/world-immunity.test.mjs tests/gateway-admission.test.mjs tests/health-monitor.test.mjs tests/immunity-store.test.mjs tests/immunity-http.test.mjs tests/verified-fallback.test.mjs tests/control-authority.test.mjs tests/audit-checkpoint.test.mjs"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "^1.2.1",
+    "pdf-lib": "^1.17.1",
+    "qrcode": "^1.5.4",
+    "sharp": "^0.35.5"
   }
 }

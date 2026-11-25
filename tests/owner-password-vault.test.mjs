@@ -319,3 +319,63 @@ test('owner:hash-password CLI refuses argv secrets, rejects weak input, and emit
   assert.equal(verifyOwnerPasswordHash(out, strong), true);
 });
 
+test('first-time unconfigured vault returns 404 on verify, accepts one-time setup with requireCurrentPassword:false, then blocks repeat setup', { timeout: 15000 }, async () => {
+  const ownerUserId = 'usr_owner_first_time_001';
+  const firstPassword = 'FirstPortalPassword#2027!';
+  const secondPassword = 'SecondPortalPassword#2028$';
+  const ctx = await startTestServer({ ownerUserId });
+  try {
+    const authHeader = { authorization: `Bearer ${ctx.portalSecret}`, 'content-type': 'application/json' };
+    const statusBefore = await (await fetch(ctx.base + '/api/bridge/owner/password/status', {
+      headers: { authorization: `Bearer ${ctx.portalSecret}` },
+    })).json();
+    assert.equal(statusBefore.configured, false);
+    assert.equal(statusBefore.source, 'none');
+
+    // Unconfigured verify returns 404 (not 401) so Business World falls through cleanly without lockout
+    const unconfiguredVerify = await fetch(ctx.base + '/api/bridge/owner/password/verify', {
+      method: 'POST',
+      headers: authHeader,
+      body: JSON.stringify({ actor: { id: ownerUserId, role: 'SUPER_ADMIN' }, password: firstPassword }),
+    });
+    assert.equal(unconfiguredVerify.status, 404);
+    assert.equal((await unconfiguredVerify.json()).configured, false);
+
+    // One-time setup from Business World first-time entry succeeds
+    const setupRes = await fetch(ctx.base + '/api/bridge/owner/password/set', {
+      method: 'POST',
+      headers: authHeader,
+      body: JSON.stringify({
+        actor: { id: ownerUserId, role: 'SUPER_ADMIN' },
+        password: firstPassword,
+        requireCurrentPassword: false,
+      }),
+    });
+    assert.equal(setupRes.status, 200);
+    assert.equal((await setupRes.json()).version, 1);
+
+    // Repeat setup without currentPassword MUST be rejected once configured (401)
+    const repeatSetup = await fetch(ctx.base + '/api/bridge/owner/password/set', {
+      method: 'POST',
+      headers: authHeader,
+      body: JSON.stringify({
+        actor: { id: ownerUserId, role: 'SUPER_ADMIN' },
+        password: secondPassword,
+        requireCurrentPassword: false,
+      }),
+    });
+    assert.equal(repeatSetup.status, 401);
+
+    // Verify now succeeds with firstPassword
+    const verifyOk = await fetch(ctx.base + '/api/bridge/owner/password/verify', {
+      method: 'POST',
+      headers: authHeader,
+      body: JSON.stringify({ actor: { id: ownerUserId, role: 'SUPER_ADMIN' }, password: firstPassword }),
+    });
+    assert.equal(verifyOk.status, 200);
+    assert.equal((await verifyOk.json()).verified, true);
+  } finally {
+    await ctx.close();
+  }
+});
+

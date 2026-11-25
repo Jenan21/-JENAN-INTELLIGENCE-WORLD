@@ -357,7 +357,7 @@ export function createOwnerPasswordVault(securityDb, {
     const stored = readStoredRecord(ownerId);
     const activeHash = stored ? stored.hash : validEnvHash;
     if (!activeHash) {
-      return { status: 401, body: { verified: false, error: 'Owner password vault not configured' } };
+      return { status: 404, body: { verified: false, configured: false, error: 'Owner password vault not configured' } };
     }
 
     const matched = verifyOwnerPasswordHash(activeHash, password);

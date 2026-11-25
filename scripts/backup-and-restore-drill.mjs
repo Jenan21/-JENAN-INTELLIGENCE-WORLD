@@ -320,8 +320,8 @@ export function performBackupAndRestoreDrill({
   const immunityAad = `factory|backup|${stamp}|immunity-db`;
   const manifestAad = `factory|backup|${stamp}|manifest`;
 
-  const sourceFactoryDb = openStore(factoryDbPath);
-  const sourceImmunityDb = openImmunityStore(immunityDbPath, { production: true });
+  let sourceFactoryDb = null;
+  let sourceImmunityDb = null;
 
   let sourceFactoryCounts;
   let sourceImmunityCounts;
@@ -330,6 +330,8 @@ export function performBackupAndRestoreDrill({
   let publicKey;
 
   try {
+    sourceFactoryDb = openStore(factoryDbPath);
+    sourceImmunityDb = openImmunityStore(immunityDbPath, { production: true });
     sourceFactoryCounts = tableRowCounts(sourceFactoryDb);
     sourceImmunityCounts = tableRowCounts(sourceImmunityDb);
     sourceWorlds = sourceImmunityDb.prepare('SELECT world, mode, epoch FROM immunity_worlds ORDER BY world ASC').all();
@@ -500,8 +502,11 @@ export function performBackupAndRestoreDrill({
       rmSync(restoreDir, { recursive: true, force: true });
     }
   } finally {
-    sourceFactoryDb.close();
-    sourceImmunityDb.close();
+    sourceFactoryDb?.close();
+    sourceImmunityDb?.close();
+    if (existsSync(stageDir)) {
+      rmSync(stageDir, { recursive: true, force: true });
+    }
   }
 }
 

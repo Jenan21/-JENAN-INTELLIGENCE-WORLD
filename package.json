@@ -9,6 +9,10 @@
   },
   "scripts": {
     "start": "node src/server.mjs",
+    "start:engines-worker": "node src/engines/worker-server.mjs",
+    "start:worker:software": "node -e \"process.env.JENAN_ENGINE_POOL='software'; import('./src/engines/worker-server.mjs')\"",
+    "start:worker:design": "node -e \"process.env.JENAN_ENGINE_POOL='design'; import('./src/engines/worker-server.mjs')\"",
+    "start:worker:marketing": "node -e \"process.env.JENAN_ENGINE_POOL='marketing'; import('./src/engines/worker-server.mjs')\"",
     "dev": "node --watch src/server.mjs",
     "test": "node --test tests/*.test.mjs",
     "verify:catalog": "node scripts/verify-catalog.mjs",
@@ -18,5 +22,19 @@
     "security:monitor-once": "node scripts/monitor-worlds.mjs",
     "security:verify": "node --test tests/world-immunity.test.mjs tests/gateway-admission.test.mjs tests/health-monitor.test.mjs tests/immunity-store.test.mjs tests/immunity-http.test.mjs tests/verified-fallback.test.mjs tests/control-authority.test.mjs tests/audit-checkpoint.test.mjs",
     "owner:hash-password": "node scripts/hash-owner-password.mjs"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "^1.2.1",
+    "decimal.js": "^10.6.0",
+    "docx": "^9.16.0",
+    "exceljs": "^4.4.0",
+    "jszip": "^3.10.2",
+    "mammoth": "^1.13.0",
+    "pdf-lib": "^1.17.1",
+    "qrcode": "^1.5.4",
+    "sharp": "^0.35.5"
+  },
+  "overrides": {
+    "uuid": "^11.1.1"
   }
 }

@@ -21,10 +21,16 @@ import { ensureGeneticRuntimeSchema } from './genetic-runtime.mjs';
 import { ensurePilotTaskWorkflowSchema } from '../orchestration/pilot-task-workflow.mjs';
 import { ensureMissionEngineSchema } from '../orchestration/mission-engine.mjs';
 import { ensureOperationsMonitorSchema } from '../monitoring/operations-monitor.mjs';
+import { ensurePilotTrioSchema } from './pilot-trio.mjs';
+import { ensureOwnerPasswordSchema } from '../security/owner-password.mjs';
+import { ensureCreativeStudioSchema } from '../creative/studio-service.mjs';
+import { ensureAcademyClassificationSchema } from '../academy/classifications.mjs';
+import { ensureEngineGatewaySchema } from '../engines/engine-gateway.mjs';
 
 export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensureAcademySchema(db);
   ensureAcademyCurriculumSchema(db);
+  ensureAcademyClassificationSchema(db);
   ensureAcademyQueueSchema(db);
   ensureCentralKnowledgeSchema(db);
   ensureKnowledgeQualitySchema(db);
@@ -42,6 +48,10 @@ export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensurePilotTaskWorkflowSchema(db);
   ensureMissionEngineSchema(db);
   ensureOperationsMonitorSchema(db);
+  ensurePilotTrioSchema(db);
+  ensureOwnerPasswordSchema(db);
+  ensureCreativeStudioSchema(db);
+  ensureEngineGatewaySchema(db);
   return Object.freeze({ initialized: true, serverStarted: false, robotsActivated: 0,
     externalModelCalls: 0, automaticTasks: false });
 }
@@ -54,6 +64,9 @@ export function privateFactorySnapshot(db,{securityDb=db}={}) {
     academyLessons: count('academy_lessons'),
     academyLabs: count('academy_labs'),
     academySkills: count('academy_skills'),
+    academyClassifications: count('academy_classifications'),
+    academyClassificationEngines: count('academy_classification_engines'),
+    academyClassificationEnrollments: count('academy_classification_enrollments'),
     academyCandidates: count('academy_profiles'),
     certifiedCandidates: db.prepare(`SELECT COUNT(*) AS n FROM academy_profiles p JOIN academy_certifications c
       ON c.profile_id=p.id WHERE p.status='CERTIFIED' AND c.status='CERTIFIED' AND c.expires_at>?`).get(new Date().toISOString()).n,
@@ -84,8 +97,18 @@ export function privateFactorySnapshot(db,{securityDb=db}={}) {
     backupRecords: count('ops_backup_records'),
     restoreDrills: count('ops_restore_drills'),
     evaluationFeedback: count('ops_evaluation_feedback'),
-    executableRobotsProducedByThisFactory: 0,
+    pilotTrioProvisioned: count('pilot_trio_robots'),
+    pilotTrioRuns: count('pilot_trio_runs'),
+    creativeStudioAssets: count('creative_studio_assets'),
+    centralEngineJobs: count('engine_jobs'),
+    centralEngineArtifacts: count('engine_artifacts'),
+    brandKits: count('brand_kits'),
+    socialAccounts: count('social_accounts'),
+    scheduledSocialPosts: count('social_posts'),
+    adCampaignDrafts: count('marketing_ad_campaigns'),
+    landingPages: count('marketing_landing_pages'),
+    executableRobotsProducedByThisFactory: db.prepare("SELECT COUNT(*) AS n FROM pilot_trio_robots WHERE state IN ('CERTIFIED_READY','ACTIVE_PILOT')").get().n,
     automaticTasksStarted: 0,
-    externalModelCalls: 0,
+    externalModelCalls: db.prepare("SELECT COUNT(*) AS n FROM pilot_trio_runs WHERE mode='LIVE_MODEL' AND status='COMPLETED'").get().n,
   });
 }

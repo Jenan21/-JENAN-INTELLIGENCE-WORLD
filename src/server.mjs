@@ -12,11 +12,48 @@ import {
 } from './core.mjs';
 import {initializePrivateFactoryStore, privateFactorySnapshot} from './factory/index.mjs';
 import {stageAuthenticatedRobotOrder} from './factory/bridge-intake.mjs';
+import {
+  provisionPilotTrio,
+  getPilotTrioOverview,
+  executePilotRobotMission,
+  setPilotRobotStatus,
+  updatePilotBudgetControls,
+  recordIntelligenceCenterEntry,
+  authorizePilotLaunch,
+  revokePilotLaunch,
+} from './factory/pilot-trio.mjs';
+import {
+  getCreativeStudioCatalog,
+  generateCreativeAssetPack,
+  readCreativeAssetFile,
+} from './creative/studio-service.mjs';
+import {
+  MAX_ENGINE_HTTP_BODY_BYTES,
+  executeEngineJob,
+  getCentralEngineCatalog,
+  listEngineJobs,
+  readEngineArtifact,
+} from './engines/engine-gateway.mjs';
+import {
+  listAcademyClassifications,
+  getAcademyClassificationDetail,
+  seedAdvertisingMarketingClassification,
+  matchAcademyClassification,
+  enrollRobotInClassification,
+} from './academy/classifications.mjs';
+import {GeneticRuntimeError} from './factory/genetic-runtime.mjs';
 import {createWorldImmunity} from './security/world-immunity.mjs';
 import {createControlAuthority} from './security/control-authority.mjs';
 import {openImmunityStore} from './security/immunity-store.mjs';
 import {createWorldGatewayAdmission} from './security/gateway-admission.mjs';
 import {createOwnerPasswordVault} from './security/owner-password-vault.mjs';
+import {EnvelopeError} from './security/crypto-envelope.mjs';
+import {
+  getOwnerPasswordStatus,
+  hasOwnerPasswordConfigured,
+  setOwnerPassword,
+  verifyOwnerPassword,
+} from './security/owner-password.mjs';
 import {assertApiPreparationLock, prelaunchReadiness, PrelaunchLockedError} from './readiness/prelaunch.mjs';
 
 const MAX_BODY = 120_000;
@@ -76,18 +113,23 @@ function send(res, status, data, extra = {}) {
   res.end(payload);
 }
 function fail(res, error) {
-  const status = (error instanceof DomainError || error instanceof PrelaunchLockedError) ? error.status : 500;
+  if (error instanceof EnvelopeError) {
+    return send(res, 503, { error: 'Encryption policy unavailable' });
+  }
+  const status = (error instanceof DomainError || error instanceof PrelaunchLockedError || error instanceof GeneticRuntimeError)
+    ? error.status
+    : 500;
   if (status === 500) console.error('Private server error:', error);
   send(res, status, { error: status === 500 ? 'Internal error' : error.message });
 }
-function requestBody(req) {
+function requestBody(req, maxBytes = MAX_BODY) {
   if ((req.headers['content-type'] || '').split(';')[0] !== 'application/json') throw new DomainError('JSON content-type required', 415);
   return new Promise((resolve, reject) => {
     let size = 0;
     const buffers = [];
     req.on('data', chunk => {
       size += chunk.length;
-      if (size > MAX_BODY) { reject(new DomainError('Payload too large', 413)); req.destroy(); return; }
+      if (size > maxBytes) { reject(new DomainError('Payload too large', 413)); req.destroy(); return; }
       buffers.push(chunk);
     });
     req.on('end', () => {
@@ -144,6 +186,34 @@ export function createServer(options = {}) {
   // but cannot mint a separate owner browser session with the portal bearer.
   const disableLegacyOwnerAuth = options.disableLegacyOwnerAuth === true || process.env.NODE_ENV === 'production';
   const enforcePrelaunchLock = options.prelaunchLock === true || process.env.JENAN_PRELAUNCH_LOCK === '1';
+  const pilotTrioLivePermitted = options.allowPilotTrioLive === true || process.env.JENAN_PILOT_TRIO_ENABLED === '1';
+  const expectedOwnerUserId = (options.ownerUserId ?? process.env.JENAN_INTELLIGENCE_OWNER_USER_ID ?? '').trim() || null;
+  const ownerPasswordEnv = options.env ?? process.env;
+  const resolveVaultOwnerId = () => {
+    if (expectedOwnerUserId && hasOwnerPasswordConfigured(db, expectedOwnerUserId, { env: ownerPasswordEnv })) {
+      return expectedOwnerUserId;
+    }
+    return hasOwnerPasswordConfigured(db, 'owner', { env: ownerPasswordEnv }) ? 'owner' : (expectedOwnerUserId || 'owner');
+  };
+  const modelFetchImpl = options.modelFetchImpl ?? globalThis.fetch;
+  const modelEnv = options.modelEnv ?? process.env;
+  const creativeStorageRoot = options.creativeStorageRoot;
+  const engineStorageRoot = options.engineStorageRoot;
+  const engineDailyQuotaOverride = options.engineDailyQuotaOverride;
+  const resolvePortalActor = (body) => {
+    const actor = body?.actor;
+    if (!actor || typeof actor !== 'object' || actor.role !== 'SUPER_ADMIN' || typeof actor.id !== 'string' || !actor.id.trim()) {
+      throw new DomainError('SUPER_ADMIN owner actor is required', 403);
+    }
+    const actorId = actor.id.trim();
+    if (process.env.NODE_ENV === 'production' && !expectedOwnerUserId) {
+      throw new DomainError('Owner identity is not configured on production server', 503);
+    }
+    if (expectedOwnerUserId && !safeEqual(actorId, expectedOwnerUserId)) {
+      throw new DomainError('Owner actor identity mismatch', 403);
+    }
+    return { id: actorId, role: 'SUPER_ADMIN' };
+  };
   let worldGateway = null;
   let immunity = null;
   let securityDb = db;
@@ -213,6 +283,7 @@ export function createServer(options = {}) {
       const url = new URL(req.url, 'http://localhost');
       const path = url.pathname;
       if (req.method === 'GET' && path === '/') {
+        if (disableLegacyOwnerAuth) return send(res, 404, { error: 'Route unavailable' });
         res.writeHead(200, {
           'content-type': 'text/html; charset=utf-8', 'content-length': html.length,
           'cache-control': 'no-store', 'x-frame-options': 'DENY',
@@ -223,8 +294,20 @@ export function createServer(options = {}) {
         if (disableLegacyOwnerAuth) return send(res, 404, { error: 'Route unavailable' });
         if (!originAllowed(req)) return send(res, 403, { error: 'Same-origin request required' });
         const body = await requestBody(req);
-        if (!safeEqual(body.secret, ownerSecret)) return send(res, 401, { error: 'Invalid credentials' });
-        const session = createSession(db, { userId: 'owner', role: 'SUPER_ADMIN', email: 'owner@jenanpro.sa' });
+        const candidate = typeof body.secret === 'string' ? body.secret : '';
+        const vaultId = resolveVaultOwnerId();
+        let authenticatedOwner = false;
+        if (hasOwnerPasswordConfigured(db, vaultId, { env: ownerPasswordEnv })) {
+          const check = verifyOwnerPassword(db, { ownerId: vaultId, password: candidate }, { env: ownerPasswordEnv });
+          if (check.locked) {
+            return send(res, 429, { error: 'Too many failed attempts. Portal temporarily locked.', retryAfter: check.retryAfterSeconds });
+          }
+          authenticatedOwner = check.verified || safeEqual(candidate, ownerSecret);
+        } else {
+          authenticatedOwner = safeEqual(candidate, ownerSecret);
+        }
+        if (!authenticatedOwner) return send(res, 401, { error: 'Invalid credentials' });
+        const session = createSession(db, { userId: expectedOwnerUserId || 'owner', role: 'SUPER_ADMIN', email: 'owner@jenanpro.sa' });
         const secure = (options.secureCookie ?? process.env.JENAN_REQUIRE_HTTPS === '1') ? '; Secure' : '';
         return send(res, 200, { ok: true }, { 'set-cookie': `jenan_owner=${session.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600${secure}` });
       }
@@ -292,25 +375,39 @@ export function createServer(options = {}) {
           quarantined: securityDb.prepare("SELECT COUNT(*) AS n FROM immunity_worlds WHERE mode='QUARANTINED'").get().n,
           verifying: securityDb.prepare("SELECT COUNT(*) AS n FROM immunity_worlds WHERE mode='VERIFYING'").get().n,
         } : { enforcement:'OFF' };
+        const pilotTrio = getPilotTrioOverview(db, { env: modelEnv });
+        const creativeStudio = getCreativeStudioCatalog(db, { env: modelEnv });
+        const academyClassifications = listAcademyClassifications(db);
+        const centralEngines = getCentralEngineCatalog(db, { world: 'owner' });
         return send(res, 200, {
-          name: 'JENAN INTELLIGENCE WORLD', version: '0.2.0-bridge',
+          name: 'JENAN INTELLIGENCE WORLD', version: '0.6.0-central-engines',
           source: 'private-local-engine', observedAt: new Date().toISOString(),
           overview: getOverview(db), recentOrders, recentExperiments,
           immunity: immuneSummary,
           factory: privateFactorySnapshot(db, { securityDb }),
           readiness: prelaunchReadiness(),
+          pilotTrio,
+          creativeStudio,
+          academyClassifications,
+          centralEngines,
           components: [
             { key: 'bridge', label: 'جسر الطلبات والعوالم', status: 'PROTOTYPE' },
             { key: 'sales', label: 'المبيعات والتوريد', status: 'PROTOTYPE' },
             { key: 'knowledge', label: 'مركز المعلومات الموحد', status: 'LOCAL_ENGINE' },
             { key: 'academy', label: 'الأكاديمية والتدريب والتأهيل', status: 'LOCAL_ENGINE' },
+            { key: 'advertising_academy', label: 'مصنّف الأكاديمية التخصصي: التسويق الإعلاني (مناهج + محركات + طباعة)', status: academyClassifications.advertisingMarketingReady ? 'READY' : 'NOT_PROVISIONED' },
             { key: 'factory', label: 'مصنع الروبوتات وإدارة القوى الرقمية', status: 'LOCAL_ENGINE' },
             { key: 'genetics', label: 'المختبر الجيني وتطوير الروبوتات', status: 'LOCAL_PILOT' },
             { key: 'orchestration', label: 'محركات الذكاء وتوزيع المهام', status: 'LOCAL_ENGINE' },
             { key: 'documents', label: 'إدارة المعرفة والوثائق والسجلات', status: 'LOCAL_ENGINE' },
             { key: 'immunity', label: 'منظومة المناعة والتشفير والصلاحيات', status: worldGateway ? 'ENFORCED' : 'LOCAL_ENGINE' },
             { key: 'monitoring', label: 'التقييم والمراقبة والتحسين المستمر', status: 'LOCAL_ENGINE' },
-            { key: 'fleet', label: 'تصنيع وتشغيل روبوتات حقيقية', status: 'NOT_BUILT' },
+            { key: 'creative_studio', label: 'استوديو التصميم والصور والخطوط والطباعة (Creative & Print Studio)', status: 'READY' },
+            { key: 'software_engines', label: 'محركات عالم البرمجيات (PDF + Excel/decimal.js + Word + Files/QR)', status: 'READY' },
+            { key: 'design_brand_docs_engines', label: 'محركات الشعارات والبروشورات والخطابات الرسمية والسيرة الذاتية ATS', status: 'READY' },
+            { key: 'marketing_social_web_engines', label: 'محركات التسويق والتواصل الاجتماعي والإعلانات وصفحات الهبوط', status: 'READY' },
+            { key: 'pilot_trio', label: 'الروبوتات الحقيقية (التسويق ELITE + التجاري + التقني الأمني + التشغيلي)', status: pilotTrio.status },
+            { key: 'fleet', label: 'تصنيع وتشغيل روبوتات حقيقية', status: pilotTrio.activeReadyCount === 0 ? 'NOT_BUILT' : pilotTrio.controls.launchAuthorized ? 'PILOT_ACTIVE' : 'PRODUCED_AWAITING_OWNER_LAUNCH' },
           ],
         });
       }
@@ -348,6 +445,195 @@ export function createServer(options = {}) {
           requireCurrentPassword: body.requireCurrentPassword !== false,
         });
         return send(res, outcome.status, outcome.body);
+      }
+      if (path.startsWith('/api/bridge/owner/engines')) {
+        if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
+        const auth = req.headers.authorization || '';
+        const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+        if (!safeEqual(token, portalKey)) return send(res, 401, { error: 'Unauthorized portal' });
+        if (req.method === 'GET' && path === '/api/bridge/owner/engines/catalog') {
+          return send(res, 200, getCentralEngineCatalog(db, { world: 'owner' }));
+        }
+        if (req.method === 'GET' && path === '/api/bridge/owner/engines/jobs') {
+          const eng = url.searchParams.get('engine') || null;
+          const lim = Number(url.searchParams.get('limit') || 30);
+          return send(res, 200, { jobs: listEngineJobs(db, { world: 'owner', engine: eng, limit: lim }) });
+        }
+        if (req.method === 'POST' && path === '/api/bridge/owner/engines/execute') {
+          const b = await requestBody(req, MAX_ENGINE_HTTP_BODY_BYTES);
+          const actor = resolvePortalActor(b);
+          const result = await executeEngineJob(
+            db,
+            {
+              world: 'owner',
+              engine: b.engine,
+              operation: b.operation,
+              payload: b.payload ?? {},
+              actor,
+              idempotencyKey: b.idempotencyKey ?? null,
+            },
+            {
+              ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}),
+              ...(creativeStorageRoot ? { creativeStorageRoot } : {}),
+              ...(engineDailyQuotaOverride !== undefined ? { dailyQuotaOverride: engineDailyQuotaOverride } : {}),
+              fetchImpl: modelFetchImpl,
+              env: modelEnv,
+            },
+          );
+          return send(res, result.replayed ? 200 : 201, result);
+        }
+        const ownerArtifactMatch = path.match(/^\/api\/bridge\/owner\/engines\/artifacts\/([^/]+)\/([^/]+)$/);
+        if (req.method === 'GET' && ownerArtifactMatch) {
+          const fileObj = readEngineArtifact(
+            db,
+            { world: 'owner', artifactId: ownerArtifactMatch[1], fileName: ownerArtifactMatch[2] },
+            { ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}) },
+          );
+          res.writeHead(200, {
+            'content-type': fileObj.mimeType,
+            'content-length': fileObj.buffer.length,
+            'cache-control': 'private, no-store',
+            'x-content-type-options': 'nosniff',
+            'referrer-policy': 'no-referrer',
+            'x-jenan-sha256': fileObj.sha256,
+            'content-disposition': `inline; filename="${fileObj.fileName}"`,
+          });
+          res.end(fileObj.buffer);
+          return;
+        }
+        return send(res, 404, { error: 'Route unavailable' });
+      }
+      if (path.startsWith('/api/bridge/owner/academy')) {
+        if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
+        const auth = req.headers.authorization || '';
+        const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+        if (!safeEqual(token, portalKey)) return send(res, 401, { error: 'Unauthorized portal' });
+        if (req.method === 'GET' && path === '/api/bridge/owner/academy/classifications') {
+          return send(res, 200, listAcademyClassifications(db));
+        }
+        const classMatch = path.match(/^\/api\/bridge\/owner\/academy\/classifications\/([a-z0-9_-]{2,80})$/);
+        if (req.method === 'GET' && classMatch) {
+          const detail = getAcademyClassificationDetail(db, classMatch[1]);
+          if (!detail) return send(res, 404, { error: 'Academy classification not found' });
+          return send(res, 200, detail);
+        }
+        if (req.method === 'POST') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          if (path === '/api/bridge/owner/academy/classifications/match') {
+            return send(res, 200, matchAcademyClassification(db, b));
+          }
+          if (path === '/api/bridge/owner/academy/classifications/advertising_marketing/seed') {
+            return send(res, 201, seedAdvertisingMarketingClassification(db, { owner: actor }));
+          }
+          if (path === '/api/bridge/owner/academy/classifications/advertising_marketing/enroll') {
+            const enrolled = enrollRobotInClassification(
+              db,
+              { ...b, classificationKey: 'advertising_marketing' },
+              actor,
+            );
+            return send(res, 201, {
+              enrollment: enrolled,
+              classifications: listAcademyClassifications(db),
+            });
+          }
+        }
+        return send(res, 404, { error: 'Route unavailable' });
+      }
+      if (path.startsWith('/api/bridge/owner/creative')) {
+        if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
+        const auth = req.headers.authorization || '';
+        const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+        if (!safeEqual(token, portalKey)) return send(res, 401, { error: 'Unauthorized portal' });
+        if (req.method === 'GET' && path === '/api/bridge/owner/creative/catalog') {
+          return send(res, 200, getCreativeStudioCatalog(db, { env: modelEnv }));
+        }
+        if (req.method === 'POST' && path === '/api/bridge/owner/creative/generate') {
+          const b = await requestBody(req, MAX_ENGINE_HTTP_BODY_BYTES);
+          const actor = resolvePortalActor(b);
+          if (b.backgroundMode === 'AI_IMAGE_LIVE' && enforcePrelaunchLock && !pilotTrioLivePermitted) {
+            throw new PrelaunchLockedError();
+          }
+          const pack = await generateCreativeAssetPack(db, b, actor, {
+            ...(creativeStorageRoot ? { storageRoot: creativeStorageRoot } : {}),
+            fetchImpl: modelFetchImpl,
+            env: modelEnv,
+          });
+          return send(res, 201, pack);
+        }
+        const assetMatch = path.match(/^\/api\/bridge\/owner\/creative\/assets\/([^/]+)\/([^/]+)$/);
+        if (req.method === 'GET' && assetMatch) {
+          const fileObj = readCreativeAssetFile(db, assetMatch[1], assetMatch[2], {
+            ...(creativeStorageRoot ? { storageRoot: creativeStorageRoot } : {}),
+          });
+          res.writeHead(200, {
+            'content-type': fileObj.contentType,
+            'content-length': fileObj.buffer.length,
+            'cache-control': 'private, no-store',
+            'x-content-type-options': 'nosniff',
+            'referrer-policy': 'no-referrer',
+            'content-disposition': `inline; filename="${fileObj.fileName}"`,
+          });
+          res.end(fileObj.buffer);
+          return;
+        }
+        return send(res, 404, { error: 'Route unavailable' });
+      }
+      if (path.startsWith('/api/bridge/owner/pilot-trio')) {
+        if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
+        const auth = req.headers.authorization || '';
+        const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+        if (!safeEqual(token, portalKey)) return send(res, 401, { error: 'Unauthorized portal' });
+        if (req.method === 'GET' && path === '/api/bridge/owner/pilot-trio') {
+          return send(res, 200, getPilotTrioOverview(db, { env: modelEnv }));
+        }
+        if (req.method === 'POST') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          if (path === '/api/bridge/owner/pilot-trio/provision') {
+            const provisioned = provisionPilotTrio(
+              db,
+              { validityDays: b.validityDays, env: modelEnv },
+              { owner: actor },
+            );
+            return send(res, 201, provisioned);
+          }
+          if (path === '/api/bridge/owner/pilot-trio/enter-center') {
+            const controls = recordIntelligenceCenterEntry(db, actor, { source: b.source });
+            return send(res, 200, { controls, overview: getPilotTrioOverview(db, { env: modelEnv }) });
+          }
+          if (path === '/api/bridge/owner/pilot-trio/launch') {
+            const controls = authorizePilotLaunch(
+              db,
+              { explicitLaunchOrder: b.explicitLaunchOrder, commandPhrase: b.commandPhrase },
+              actor,
+            );
+            return send(res, 200, { controls, overview: getPilotTrioOverview(db, { env: modelEnv }) });
+          }
+          if (path === '/api/bridge/owner/pilot-trio/revoke-launch') {
+            const controls = revokePilotLaunch(db, b.reason, actor);
+            return send(res, 200, { controls, overview: getPilotTrioOverview(db, { env: modelEnv }) });
+          }
+          if (path === '/api/bridge/owner/pilot-trio/controls') {
+            const controls = updatePilotBudgetControls(db, b, actor);
+            return send(res, 200, { controls, overview: getPilotTrioOverview(db, { env: modelEnv }) });
+          }
+          if (path === '/api/bridge/owner/pilot-trio/robot-state') {
+            const robot = setPilotRobotStatus(db, b.slotKey, b.state, actor);
+            return send(res, 200, { robot, overview: getPilotTrioOverview(db, { env: modelEnv }) });
+          }
+          if (path === '/api/bridge/owner/pilot-trio/execute') {
+            if (b.mode === 'LIVE' && enforcePrelaunchLock && !pilotTrioLivePermitted) {
+              throw new PrelaunchLockedError();
+            }
+            const runResult = await executePilotRobotMission(db, b, actor, {
+              fetchImpl: modelFetchImpl,
+              env: modelEnv,
+            });
+            return send(res, 200, { run: runResult, overview: getPilotTrioOverview(db, { env: modelEnv }) });
+          }
+        }
+        return send(res, 404, { error: 'Route unavailable' });
       }
       if (path.startsWith('/api/bridge/')) {
         const auth = req.headers.authorization || '';
@@ -392,6 +678,62 @@ export function createServer(options = {}) {
           if (admitted) worldGateway.assertActive(admitted);
           return send(res, 200, { orders });
         }
+        if (req.method === 'GET' && path === '/api/bridge/engines/catalog') {
+          const catalog = getCentralEngineCatalog(db, { world });
+          if (admitted) worldGateway.assertActive(admitted);
+          return send(res, 200, catalog);
+        }
+        if (req.method === 'GET' && path === '/api/bridge/engines/jobs') {
+          const eng = url.searchParams.get('engine') || null;
+          const lim = Number(url.searchParams.get('limit') || 30);
+          const jobs = listEngineJobs(db, { world, engine: eng, limit: lim });
+          if (admitted) worldGateway.assertActive(admitted);
+          return send(res, 200, { jobs });
+        }
+        if (req.method === 'POST' && path === '/api/bridge/engines/execute') {
+          const input = await requestBody(req, MAX_ENGINE_HTTP_BODY_BYTES);
+          if (admitted) worldGateway.assertActive(admitted);
+          const result = await executeEngineJob(
+            db,
+            {
+              world,
+              engine: input.engine,
+              operation: input.operation,
+              payload: input.payload ?? {},
+              actor: { id: `world:${world}`, role: 'WORLD_SERVICE' },
+              idempotencyKey: input.idempotencyKey ?? null,
+            },
+            {
+              ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}),
+              ...(creativeStorageRoot ? { creativeStorageRoot } : {}),
+              ...(engineDailyQuotaOverride !== undefined ? { dailyQuotaOverride: engineDailyQuotaOverride } : {}),
+              fetchImpl: modelFetchImpl,
+              env: modelEnv,
+            },
+          );
+          if (admitted) worldGateway.assertActive(admitted);
+          return send(res, result.replayed ? 200 : 201, result);
+        }
+        const worldArtifactMatch = path.match(/^\/api\/bridge\/engines\/artifacts\/([^/]+)\/([^/]+)$/);
+        if (req.method === 'GET' && worldArtifactMatch) {
+          const fileObj = readEngineArtifact(
+            db,
+            { world, artifactId: worldArtifactMatch[1], fileName: worldArtifactMatch[2] },
+            { ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}) },
+          );
+          if (admitted) worldGateway.assertActive(admitted);
+          res.writeHead(200, {
+            'content-type': fileObj.mimeType,
+            'content-length': fileObj.buffer.length,
+            'cache-control': 'private, no-store',
+            'x-content-type-options': 'nosniff',
+            'referrer-policy': 'no-referrer',
+            'x-jenan-sha256': fileObj.sha256,
+            'content-disposition': `inline; filename="${fileObj.fileName}"`,
+          });
+          res.end(fileObj.buffer);
+          return;
+        }
         return send(res, 404, { error: 'Route unavailable' });
       }
       if (path === '/api/reviewer/knowledge/review' && req.method === 'POST') {
@@ -406,14 +748,143 @@ export function createServer(options = {}) {
       if (req.method === 'GET' && path === '/api/admin/navigation') return send(res, 200, { businessAdminUrl });
       if (req.method === 'GET' && path === '/api/admin/readiness') return send(res, 200, prelaunchReadiness());
       if (req.method === 'GET' && path === '/api/admin/factory') return send(res, 200, privateFactorySnapshot(db, { securityDb }));
+      if (req.method === 'GET' && path === '/api/admin/pilot-trio') return send(res, 200, getPilotTrioOverview(db, { env: modelEnv }));
+      if (req.method === 'GET' && path === '/api/admin/academy/classifications') return send(res, 200, listAcademyClassifications(db));
+      if (req.method === 'GET' && path === '/api/admin/creative/catalog') return send(res, 200, getCreativeStudioCatalog(db, { env: modelEnv }));
+      if (req.method === 'GET' && path === '/api/admin/engines/catalog') return send(res, 200, getCentralEngineCatalog(db, { world: 'owner' }));
+      if (req.method === 'GET' && path === '/api/admin/engines/jobs') return send(res, 200, { jobs: listEngineJobs(db, { world: 'owner' }) });
+      const localEngineArtifactMatch = path.match(/^\/api\/admin\/engines\/artifacts\/([^/]+)\/([^/]+)$/);
+      if (req.method === 'GET' && localEngineArtifactMatch) {
+        const fileObj = readEngineArtifact(
+          db,
+          { world: 'owner', artifactId: localEngineArtifactMatch[1], fileName: localEngineArtifactMatch[2] },
+          { ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}) },
+        );
+        res.writeHead(200, {
+          'content-type': fileObj.mimeType,
+          'content-length': fileObj.buffer.length,
+          'cache-control': 'private, no-store',
+          'x-content-type-options': 'nosniff',
+          'x-jenan-sha256': fileObj.sha256,
+          'content-disposition': `inline; filename="${fileObj.fileName}"`,
+        });
+        res.end(fileObj.buffer);
+        return;
+      }
+      const localAssetMatch = path.match(/^\/api\/admin\/creative\/assets\/([^/]+)\/([^/]+)$/);
+      if (req.method === 'GET' && localAssetMatch) {
+        const fileObj = readCreativeAssetFile(db, localAssetMatch[1], localAssetMatch[2], {
+          ...(creativeStorageRoot ? { storageRoot: creativeStorageRoot } : {}),
+        });
+        res.writeHead(200, {
+          'content-type': fileObj.contentType,
+          'content-length': fileObj.buffer.length,
+          'cache-control': 'private, no-store',
+          'x-content-type-options': 'nosniff',
+          'content-disposition': `inline; filename="${fileObj.fileName}"`,
+        });
+        res.end(fileObj.buffer);
+        return;
+      }
       if (req.method === 'GET' && path === '/api/admin/overview') return send(res, 200, getOverview(db));
       if (req.method === 'GET' && path === '/api/admin/orders') return send(res, 200, listOrders(db));
       if (req.method === 'GET' && path === '/api/admin/knowledge') return send(res, 200, listKnowledge(db));
       if (req.method === 'GET' && path === '/api/admin/experiments') return send(res, 200, listExperiments(db));
       if (req.method === 'GET' && path === '/api/admin/audit') return send(res, 200, listAudit(db));
+      if (req.method === 'GET' && path === '/api/admin/owner-password') {
+        return send(res, 200, getOwnerPasswordStatus(db, resolveVaultOwnerId(), { env: ownerPasswordEnv }));
+      }
       if (req.method === 'POST') {
         if (enforcePrelaunchLock) assertApiPreparationLock(req.method, path);
-        const b = await requestBody(req);
+        const bodyLimit = path === '/api/admin/engines/execute' ? MAX_ENGINE_HTTP_BODY_BYTES : MAX_BODY;
+        const b = await requestBody(req, bodyLimit);
+        const localOwner = { id: expectedOwnerUserId || 'owner', role: 'SUPER_ADMIN' };
+        if (path === '/api/admin/engines/execute') {
+          const result = await executeEngineJob(
+            db,
+            {
+              world: 'owner',
+              engine: b.engine,
+              operation: b.operation,
+              payload: b.payload ?? {},
+              actor: localOwner,
+              idempotencyKey: b.idempotencyKey ?? null,
+            },
+            {
+              ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}),
+              ...(creativeStorageRoot ? { creativeStorageRoot } : {}),
+              ...(engineDailyQuotaOverride !== undefined ? { dailyQuotaOverride: engineDailyQuotaOverride } : {}),
+              fetchImpl: modelFetchImpl,
+              env: modelEnv,
+            },
+          );
+          return send(res, result.replayed ? 200 : 201, result);
+        }
+        if (path === '/api/admin/owner-password') {
+          const resVault = setOwnerPassword(
+            db,
+            {
+              ownerId: resolveVaultOwnerId(),
+              password: b.password,
+              currentPassword: b.currentPassword,
+              requireCurrentPassword: b.requireCurrentPassword === true,
+              actor: localOwner,
+            },
+            { env: ownerPasswordEnv },
+          );
+          return send(res, 200, resVault);
+        }
+        if (path === '/api/admin/pilot-trio/provision') {
+          return send(res, 201, provisionPilotTrio(db, { validityDays: b.validityDays, env: modelEnv }, { owner: localOwner }));
+        }
+        if (path === '/api/admin/pilot-trio/enter-center') {
+          const controls = recordIntelligenceCenterEntry(db, localOwner, { source: 'local-intelligence-dashboard' });
+          return send(res, 200, { controls, overview: getPilotTrioOverview(db, { env: modelEnv }) });
+        }
+        if (path === '/api/admin/pilot-trio/launch') {
+          const controls = authorizePilotLaunch(db, { explicitLaunchOrder: b.explicitLaunchOrder, commandPhrase: b.commandPhrase }, localOwner);
+          return send(res, 200, { controls, overview: getPilotTrioOverview(db, { env: modelEnv }) });
+        }
+        if (path === '/api/admin/pilot-trio/revoke-launch') {
+          const controls = revokePilotLaunch(db, b.reason, localOwner);
+          return send(res, 200, { controls, overview: getPilotTrioOverview(db, { env: modelEnv }) });
+        }
+        if (path === '/api/admin/pilot-trio/controls') {
+          const controls = updatePilotBudgetControls(db, b, localOwner);
+          return send(res, 200, { controls, overview: getPilotTrioOverview(db, { env: modelEnv }) });
+        }
+        if (path === '/api/admin/pilot-trio/robot-state') {
+          const robot = setPilotRobotStatus(db, b.slotKey, b.state, localOwner);
+          return send(res, 200, { robot, overview: getPilotTrioOverview(db, { env: modelEnv }) });
+        }
+        if (path === '/api/admin/pilot-trio/execute') {
+          if (b.mode === 'LIVE' && enforcePrelaunchLock && !pilotTrioLivePermitted) {
+            throw new PrelaunchLockedError();
+          }
+          const runResult = await executePilotRobotMission(db, b, localOwner, { fetchImpl: modelFetchImpl, env: modelEnv });
+          return send(res, 200, { run: runResult, overview: getPilotTrioOverview(db, { env: modelEnv }) });
+        }
+        if (path === '/api/admin/creative/generate') {
+          if (b.backgroundMode === 'AI_IMAGE_LIVE' && enforcePrelaunchLock && !pilotTrioLivePermitted) {
+            throw new PrelaunchLockedError();
+          }
+          const pack = await generateCreativeAssetPack(db, b, localOwner, {
+            ...(creativeStorageRoot ? { storageRoot: creativeStorageRoot } : {}),
+            fetchImpl: modelFetchImpl,
+            env: modelEnv,
+          });
+          return send(res, 201, pack);
+        }
+        if (path === '/api/admin/academy/classifications/advertising_marketing/seed') {
+          return send(res, 201, seedAdvertisingMarketingClassification(db, { owner: localOwner }));
+        }
+        if (path === '/api/admin/academy/classifications/advertising_marketing/enroll') {
+          return send(
+            res,
+            201,
+            enrollRobotInClassification(db, { ...b, classificationKey: 'advertising_marketing' }, localOwner),
+          );
+        }
         if (path === '/api/admin/sales/route') return send(res, 200, routeSales(db, b.orderId));
         if (path === '/api/admin/manufacturing/ready') return send(res, 200, manufacturingReady(db, b.orderId));
         if (path === '/api/admin/inventory') return send(res, 201, addInventory(db, b));

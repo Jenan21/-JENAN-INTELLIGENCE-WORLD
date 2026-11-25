@@ -5,6 +5,7 @@
  */
 import { createHash } from 'node:crypto';
 import { isAbsolute, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { readFactoryEncryptionConfig } from '../src/security/encryption-policy.mjs';
 
 const PLACEHOLDER = /replace-with|example|changeme|dummy|test-secret/i;
@@ -117,7 +118,7 @@ export function auditProductionEnvironment(env = process.env) {
   };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const result = auditProductionEnvironment(process.env);
   console.log(JSON.stringify(result, null, 2));
   if (!result.ok) process.exitCode = 1;

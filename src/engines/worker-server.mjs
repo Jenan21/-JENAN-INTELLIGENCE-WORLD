@@ -1,0 +1,570 @@
+/**
+ * JENAN CORE ENGINES — Standalone Isolated Operational Engines Worker Server
+ * with Per-Engine-Type Bulkhead Isolation (`software` | `design` | `marketing` | `all`).
+ *
+ * Bulkhead Isolation Architecture:
+ * - Each engine category can run in its OWN independent OS process / container,
+ *   port, SQLite scratch database, and temporary artifact directory:
+ *     * `software`  (default port 4321): ONLY `pdf`, `sheets`, `docs`, `files`
+ *     * `design`    (default port 4322): ONLY `creative`, `brand`, `brochure`, `documents`
+ *     * `marketing` (default port 4323): ONLY `social`, `ads`, `web`
+ *     * `all`       (default port 4319): All 11 engines (local dev convenience)
+ * - If `software` pool crashes or is overloaded by heavy PDF/ZIP uploads,
+ *   `design` and `marketing` pools stay 100% online and unaffected — and the
+ *   Sovereign Intelligence World Vault (`src/server.mjs`) is NEVER touched!
+ * - ZERO access to Owner Password Vault, Robot Factory, Pilot Trio, Academy,
+ *   682 Genes, or paid LLM API keys.
+ * - Automatic TTL cleanup (`purgeExpiredEngineArtifacts`) + `?consume=1`
+ *   stateless wipe-on-download.
+ */
+import http from 'node:http';
+import { timingSafeEqual } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { dirname, isAbsolute, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
+import { DomainError } from '../core.mjs';
+import { ensureCreativeStudioSchema } from '../creative/studio-service.mjs';
+import { ensurePilotTrioSchema } from '../factory/pilot-trio.mjs';
+import {
+  CENTRAL_ENGINE_CATALOG,
+  MAX_ENGINE_HTTP_BODY_BYTES,
+  deleteEngineArtifact,
+  ensureEngineGatewaySchema,
+  executeEngineJob,
+  getCentralEngineCatalog,
+  getEngineGatewayMetrics,
+  listEngineJobs,
+  purgeExpiredEngineArtifacts,
+  readEngineArtifact,
+} from './engine-gateway.mjs';
+import { createWorldImmunity, ensureWorldImmunitySchema } from '../security/world-immunity.mjs';
+import { createWorldGatewayAdmission } from '../security/gateway-admission.mjs';
+import { openImmunityStore } from '../security/immunity-store.mjs';
+import { EnvelopeError } from '../security/crypto-envelope.mjs';
+
+export const ENGINE_WORKER_PROFILES = Object.freeze({
+  software: Object.freeze({
+    pool: 'software',
+    nameAr: 'بيئة محركات عالم البرمجيات المعزولة (PDF / Excel / Word / Files)',
+    nameEn: 'Isolated Software Engines Pool',
+    defaultPort: 4321,
+    engines: Object.freeze(['pdf', 'sheets', 'docs', 'files']),
+  }),
+  design: Object.freeze({
+    pool: 'design',
+    nameAr: 'بيئة محركات التصميم والهوية والمطبوعات المعزولة (شعارات / بروشورات / خطابات / سيرة ذاتية / 300 DPI)',
+    nameEn: 'Isolated Design, Brand & Documents Pool',
+    defaultPort: 4322,
+    engines: Object.freeze(['creative', 'brand', 'brochure', 'documents']),
+  }),
+  marketing: Object.freeze({
+    pool: 'marketing',
+    nameAr: 'بيئة محركات التسويق والمواقع المعزولة (سوشيال / إعلانات وUTM / صفحات هبوط وSEO)',
+    nameEn: 'Isolated Marketing, Social & Web Pool',
+    defaultPort: 4323,
+    engines: Object.freeze(['social', 'ads', 'web']),
+  }),
+  all: Object.freeze({
+    pool: 'all',
+    nameAr: 'ورشة المحركات الشاملة (كافة المحركات الـ 11 — وضع موحد)',
+    nameEn: 'Unified Isolated Engines Worker',
+    defaultPort: 4319,
+    engines: Object.freeze(Object.keys(CENTRAL_ENGINE_CATALOG)),
+  }),
+});
+
+function resolvePoolProfile(poolInput, explicitEngines = null) {
+  const key = String(poolInput || 'all').trim().toLowerCase();
+  const base = ENGINE_WORKER_PROFILES[key];
+  if (!base) {
+    throw new Error(`Unknown engine worker pool: ${key}. Expected one of: ${Object.keys(ENGINE_WORKER_PROFILES).join(', ')}`);
+  }
+  const mounted = Array.isArray(explicitEngines) && explicitEngines.length
+    ? explicitEngines.filter((e) => Boolean(CENTRAL_ENGINE_CATALOG[e]))
+    : [...base.engines];
+  if (!mounted.length) {
+    throw new Error('At least one valid engine must be mounted in worker pool');
+  }
+  return Object.freeze({
+    ...base,
+    engines: Object.freeze(mounted),
+    engineSet: new Set(mounted),
+  });
+}
+
+function safeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+function envSecret(x, label) {
+  if (!x || typeof x !== 'string' || x.length < 32 || /replace-with|example/i.test(x)) {
+    throw new Error(`${label} must be a real random secret of 32+ characters`);
+  }
+  return x;
+}
+
+function tokensFromConfig(value) {
+  let parsed;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new Error('JENAN_WORLD_TOKENS_JSON must be valid JSON');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Object.keys(parsed).length) {
+    throw new Error('At least one world credential required for engines worker');
+  }
+  const values = Object.entries(parsed);
+  for (const [world, token] of values) {
+    if (!/^[a-z][a-z0-9_-]{1,69}$/.test(world)) throw new Error(`Invalid world id: ${world}`);
+    envSecret(token, `World ${world} secret`);
+  }
+  if (new Set(values.map(([, token]) => token)).size !== values.length) {
+    throw new Error('World credentials must be unique');
+  }
+  return values;
+}
+
+function openWorkerStore(path = ':memory:') {
+  if (path !== ':memory:') {
+    mkdirSync(dirname(path), { recursive: true });
+  }
+  const db = new DatabaseSync(path);
+  db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');
+  ensureEngineGatewaySchema(db);
+  ensurePilotTrioSchema(db);
+  ensureCreativeStudioSchema(db);
+  return db;
+}
+
+function send(res, status, data, extra = {}) {
+  const payload = JSON.stringify(data);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(payload),
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer',
+    'x-frame-options': 'DENY',
+    ...extra,
+  });
+  res.end(payload);
+}
+
+function fail(res, error) {
+  if (error instanceof EnvelopeError) {
+    return send(res, 503, { error: 'Encryption policy unavailable' });
+  }
+  const status = error instanceof DomainError ? error.status : 500;
+  if (status === 500) console.error('Isolated engines worker error:', error);
+  send(res, status, { error: status === 500 ? 'Internal engine error' : error.message });
+}
+
+function readJsonBody(req, maxBytes = MAX_ENGINE_HTTP_BODY_BYTES) {
+  if ((req.headers['content-type'] || '').split(';')[0] !== 'application/json') {
+    throw new DomainError('JSON content-type required', 415);
+  }
+  return new Promise((resolveBody, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new DomainError('Payload too large', 413));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const obj = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('Invalid JSON object');
+        resolveBody(obj);
+      } catch {
+        reject(new DomainError('Invalid JSON payload', 400));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function normalizeBridgeAliasPath(path) {
+  if (path.startsWith('/api/engines/')) {
+    return '/api/bridge' + path.slice('/api'.length);
+  }
+  return path;
+}
+
+function filterCatalogForPool(catalog, profile) {
+  const mountedEngines = catalog.engines.filter((e) => profile.engineSet.has(e.key));
+  return {
+    ...catalog,
+    pool: profile.pool,
+    poolNameAr: profile.nameAr,
+    poolNameEn: profile.nameEn,
+    mountedEngines: [...profile.engines],
+    totalEngines: mountedEngines.length,
+    authorizedEnginesCount: mountedEngines.filter((e) => e.authorizedForWorld).length,
+    engines: mountedEngines,
+  };
+}
+
+/**
+ * Creates a standalone Isolated Operational Engines Worker server bound strictly
+ * to one engine pool (`software`, `design`, `marketing`, or `all`).
+ */
+export function createEnginesWorkerServer(options = {}) {
+  const profile = resolvePoolProfile(
+    options.pool ?? process.env.JENAN_ENGINE_POOL ?? 'all',
+    options.enabledEngines ?? null,
+  );
+
+  const ownerBridgeSecretInput =
+    options.ownerBridgeSecret ??
+    process.env.JENAN_ENGINES_OWNER_SECRET ??
+    process.env.JENAN_PORTAL_BRIDGE_SECRET;
+  const ownerBridgeSecret = ownerBridgeSecretInput
+    ? envSecret(ownerBridgeSecretInput, 'Engines owner bridge secret')
+    : null;
+
+  const worlds = tokensFromConfig(options.worldTokensJSON ?? process.env.JENAN_WORLD_TOKENS_JSON ?? '{}');
+  if (ownerBridgeSecret && worlds.some(([, token]) => safeEqual(token, ownerBridgeSecret))) {
+    throw new Error('Engines owner secret must be distinct from all world credentials');
+  }
+
+  const defaultDbPath = fileURLToPath(new URL(`../../data/engines-worker-${profile.pool}.sqlite`, import.meta.url));
+  const defaultStorageRoot = fileURLToPath(new URL(`../../data/engines-worker-artifacts-${profile.pool}`, import.meta.url));
+
+  const dbPath = options.dbPath ?? process.env.JENAN_ENGINES_DB_PATH ?? defaultDbPath;
+  const db = options.db ?? openWorkerStore(dbPath);
+  ensureEngineGatewaySchema(db);
+  ensurePilotTrioSchema(db);
+  ensureCreativeStudioSchema(db);
+
+  const storageRoot = options.storageRoot ?? process.env.JENAN_ENGINES_STORAGE_ROOT ?? defaultStorageRoot;
+  const creativeStorageRoot = options.creativeStorageRoot ?? resolve(storageRoot, '_creative');
+  const expectedOwnerUserId = (options.ownerUserId ?? process.env.JENAN_INTELLIGENCE_OWNER_USER_ID ?? '').trim() || null;
+  const artifactTtlMs = Number.isFinite(options.artifactTtlMs) ? options.artifactTtlMs : 30 * 60_000;
+  const dailyQuotaOverride = options.dailyQuotaOverride;
+
+  // Strip paid AI keys from worker env so isolated workers NEVER hold LLM credentials
+  const rawEnv = options.env ?? process.env;
+  const workerEnv = Object.freeze({
+    NODE_ENV: rawEnv.NODE_ENV,
+    JENAN_ENCRYPTION: rawEnv.JENAN_ENCRYPTION,
+    JENAN_ENCRYPTION_KEYS: rawEnv.JENAN_ENCRYPTION_KEYS,
+    JENAN_ENCRYPTION_ACTIVE_KEY: rawEnv.JENAN_ENCRYPTION_ACTIVE_KEY,
+    JENAN_SOCIAL_LIVE_PUBLISH: rawEnv.JENAN_SOCIAL_LIVE_PUBLISH,
+  });
+
+  const enforceImmunity =
+    options.enforceImmunity === true ||
+    process.env.JENAN_WORLD_IMMUNITY_ENFORCE === '1' ||
+    process.env.NODE_ENV === 'production';
+
+  let worldGateway = null;
+  let securityDb = null;
+  if (enforceImmunity) {
+    const production = process.env.NODE_ENV === 'production';
+    const separatePath = options.immunityDbPath ?? process.env.JENAN_IMMUNITY_DB_PATH;
+    if (production && (!separatePath || !isAbsolute(separatePath) || separatePath === ':memory:')) {
+      throw new Error('Production engines worker requires dedicated absolute JENAN_IMMUNITY_DB_PATH');
+    }
+    securityDb = options.immunityDb
+      ? options.immunityDb
+      : separatePath
+        ? openImmunityStore(separatePath, { production })
+        : db;
+    ensureWorldImmunitySchema(securityDb);
+    const immunity = createWorldImmunity(securityDb, {
+      ownerUserId: expectedOwnerUserId || 'owner',
+    });
+    let configuredPermissions;
+    try {
+      configuredPermissions =
+        options.worldPermissions ?? JSON.parse(process.env.JENAN_WORLD_PERMISSIONS_JSON ?? '');
+    } catch {
+      throw new Error('Trusted per-world permissions configuration is required for engines worker');
+    }
+    worldGateway = createWorldGatewayAdmission(immunity, {
+      worldPermissions: configuredPermissions,
+      maxBodyBytes: 120_000,
+      maxEngineBodyBytes: MAX_ENGINE_HTTP_BODY_BYTES,
+    });
+    for (const [world, token] of worlds) {
+      if (!securityDb.prepare('SELECT world FROM immunity_worlds WHERE world=?').get(world)) {
+        immunity.enrollWorld(world, token, { id: expectedOwnerUserId || 'owner', role: 'SUPER_ADMIN' });
+      }
+    }
+  }
+
+  const assertMountedOnPool = (engine) => {
+    if (typeof engine !== 'string' || !profile.engineSet.has(engine)) {
+      throw new DomainError(
+        `Engine '${engine}' is not mounted on isolated worker pool '${profile.pool}' (mounted: ${profile.engines.join(', ')})`,
+        403,
+      );
+    }
+  };
+
+  const resolveOwnerActor = (body) => {
+    const actor = body?.actor;
+    if (!actor || typeof actor !== 'object' || actor.role !== 'SUPER_ADMIN' || typeof actor.id !== 'string' || !actor.id.trim()) {
+      throw new DomainError('SUPER_ADMIN owner actor is required', 403);
+    }
+    const actorId = actor.id.trim();
+    if (process.env.NODE_ENV === 'production' && !expectedOwnerUserId) {
+      throw new DomainError('Owner identity is not configured on production engines worker', 503);
+    }
+    if (expectedOwnerUserId && !safeEqual(actorId, expectedOwnerUserId)) {
+      throw new DomainError('Owner actor identity mismatch', 403);
+    }
+    return { id: actorId, role: 'SUPER_ADMIN' };
+  };
+
+  const sweepIntervalMs = Number.isFinite(options.sweepIntervalMs) ? options.sweepIntervalMs : 5 * 60_000;
+  let sweepTimer = null;
+  if (artifactTtlMs > 0 && sweepIntervalMs > 0) {
+    sweepTimer = setInterval(() => {
+      try {
+        purgeExpiredEngineArtifacts(db, { maxAgeMs: artifactTtlMs, storageRoot });
+      } catch {
+        // Non-fatal background sweep
+      }
+    }, sweepIntervalMs);
+    sweepTimer.unref();
+  }
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, 'http://localhost');
+      const path = url.pathname;
+
+      if (req.method === 'GET' && path === '/healthz') {
+        return send(res, 200, {
+          status: 'ok',
+          service: 'jenan-core-engines-worker',
+          version: '1.1.0-bulkhead-pools',
+          pool: profile.pool,
+          poolNameAr: profile.nameAr,
+          mountedEngines: [...profile.engines],
+          isolatedFromIntelligenceVault: true,
+          vaultRoutesExposed: false,
+          aiKeysPresent: false,
+          artifactTtlMinutes: Math.round(artifactTtlMs / 60_000),
+          observedAt: new Date().toISOString(),
+        });
+      }
+
+      // Owner-authenticated Engines Department inspection & execution routes
+      if (path.startsWith('/api/owner/engines/') || path.startsWith('/api/bridge/owner/engines/')) {
+        if (!ownerBridgeSecret) return send(res, 503, { error: 'Owner engines bridge not configured' });
+        const auth = req.headers.authorization || '';
+        const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+        if (!safeEqual(token, ownerBridgeSecret)) return send(res, 401, { error: 'Unauthorized owner bridge' });
+
+        const subPath = path.startsWith('/api/bridge/owner/engines/')
+          ? path.slice('/api/bridge/owner/engines'.length)
+          : path.slice('/api/owner/engines'.length);
+
+        if (req.method === 'GET' && (subPath === '/overview' || subPath === '/catalog')) {
+          return send(res, 200, {
+            service: 'JENAN CORE ENGINES WORKER',
+            version: '1.1.0-bulkhead-pools',
+            pool: profile.pool,
+            poolNameAr: profile.nameAr,
+            mountedEngines: [...profile.engines],
+            isolatedFromIntelligenceVault: true,
+            vaultRoutesExposed: false,
+            aiKeysPresent: false,
+            artifactTtlMinutes: Math.round(artifactTtlMs / 60_000),
+            observedAt: new Date().toISOString(),
+            catalog: filterCatalogForPool(getCentralEngineCatalog(db, { world: 'owner' }), profile),
+            metrics: getEngineGatewayMetrics(db),
+            recentJobs: listEngineJobs(db, { world: 'owner', limit: 25 }),
+          });
+        }
+        if (req.method === 'GET' && subPath === '/jobs') {
+          const eng = url.searchParams.get('engine') || null;
+          const lim = Number(url.searchParams.get('limit') || 30);
+          return send(res, 200, { pool: profile.pool, jobs: listEngineJobs(db, { world: 'owner', engine: eng, limit: lim }) });
+        }
+        if (req.method === 'POST' && subPath === '/execute') {
+          const b = await readJsonBody(req, MAX_ENGINE_HTTP_BODY_BYTES);
+          const actor = resolveOwnerActor(b);
+          assertMountedOnPool(b.engine);
+          const result = await executeEngineJob(
+            db,
+            {
+              world: 'owner',
+              engine: b.engine,
+              operation: b.operation,
+              payload: b.payload ?? {},
+              actor,
+              idempotencyKey: b.idempotencyKey ?? null,
+            },
+            {
+              storageRoot,
+              creativeStorageRoot,
+              ...(dailyQuotaOverride !== undefined ? { dailyQuotaOverride } : {}),
+              env: workerEnv,
+            },
+          );
+          return send(res, result.replayed ? 200 : 201, { ...result, pool: profile.pool });
+        }
+        if (req.method === 'POST' && subPath === '/purge-expired') {
+          const b = await readJsonBody(req, 16_384);
+          resolveOwnerActor(b);
+          const maxAgeMs = Number.isFinite(Number(b.maxAgeMinutes))
+            ? Math.max(0, Number(b.maxAgeMinutes)) * 60_000
+            : artifactTtlMs;
+          const purged = purgeExpiredEngineArtifacts(db, { maxAgeMs, storageRoot });
+          return send(res, 200, { ok: true, pool: profile.pool, ...purged });
+        }
+        const ownerArtifactMatch = subPath.match(/^\/artifacts\/([^/]+)\/([^/]+)$/);
+        if (req.method === 'GET' && ownerArtifactMatch) {
+          const fileObj = readEngineArtifact(
+            db,
+            { world: 'owner', artifactId: ownerArtifactMatch[1], fileName: ownerArtifactMatch[2] },
+            { storageRoot },
+          );
+          res.writeHead(200, {
+            'content-type': fileObj.mimeType,
+            'content-length': fileObj.buffer.length,
+            'cache-control': 'private, no-store',
+            'x-content-type-options': 'nosniff',
+            'referrer-policy': 'no-referrer',
+            'x-jenan-sha256': fileObj.sha256,
+            'x-jenan-pool': profile.pool,
+            'content-disposition': `inline; filename="${fileObj.fileName}"`,
+          });
+          res.end(fileObj.buffer);
+          return;
+        }
+        return send(res, 404, { error: 'Route unavailable' });
+      }
+
+      // World-authenticated operational engine routes (/api/engines/* or /api/bridge/engines/*)
+      if (path.startsWith('/api/engines/') || path.startsWith('/api/bridge/engines/')) {
+        const auth = req.headers.authorization || '';
+        const canonicalPath = normalizeBridgeAliasPath(path);
+        let world;
+        let admitted = null;
+        if (worldGateway) {
+          const declaredLength = req.headers['content-length'];
+          const length = declaredLength === undefined ? null : Number(declaredLength);
+          admitted = worldGateway.authorizeOperation({
+            authorization: auth,
+            method: req.method,
+            path: canonicalPath,
+            contentLength: length,
+          });
+          world = admitted.world;
+        } else {
+          const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+          const matches = worlds.filter(([, key]) => safeEqual(key, token));
+          if (matches.length !== 1) return send(res, 401, { error: 'Unauthorized world' });
+          world = matches[0][0];
+        }
+
+        const subPath = canonicalPath.slice('/api/bridge/engines'.length);
+        if (req.method === 'GET' && subPath === '/catalog') {
+          const catalog = filterCatalogForPool(getCentralEngineCatalog(db, { world }), profile);
+          if (admitted) worldGateway.assertActive(admitted);
+          return send(res, 200, catalog);
+        }
+        if (req.method === 'GET' && subPath === '/jobs') {
+          const eng = url.searchParams.get('engine') || null;
+          const lim = Number(url.searchParams.get('limit') || 30);
+          const jobs = listEngineJobs(db, { world, engine: eng, limit: lim });
+          if (admitted) worldGateway.assertActive(admitted);
+          return send(res, 200, { pool: profile.pool, jobs });
+        }
+        if (req.method === 'POST' && subPath === '/execute') {
+          const input = await readJsonBody(req, MAX_ENGINE_HTTP_BODY_BYTES);
+          if (admitted) worldGateway.assertActive(admitted);
+          assertMountedOnPool(input.engine);
+          const result = await executeEngineJob(
+            db,
+            {
+              world,
+              engine: input.engine,
+              operation: input.operation,
+              payload: input.payload ?? {},
+              actor: { id: `world:${world}`, role: 'WORLD_SERVICE' },
+              idempotencyKey: input.idempotencyKey ?? null,
+            },
+            {
+              storageRoot,
+              creativeStorageRoot,
+              ...(dailyQuotaOverride !== undefined ? { dailyQuotaOverride } : {}),
+              env: workerEnv,
+            },
+          );
+          if (admitted) worldGateway.assertActive(admitted);
+          return send(res, result.replayed ? 200 : 201, { ...result, pool: profile.pool });
+        }
+        const artMatch = subPath.match(/^\/artifacts\/([^/]+)\/([^/]+)$/);
+        if (req.method === 'GET' && artMatch) {
+          const fileObj = readEngineArtifact(
+            db,
+            { world, artifactId: artMatch[1], fileName: artMatch[2] },
+            { storageRoot },
+          );
+          if (admitted) worldGateway.assertActive(admitted);
+          const consume = url.searchParams.get('consume') === '1';
+          if (consume) {
+            deleteEngineArtifact(db, { world, artifactId: artMatch[1], fileName: artMatch[2] }, { storageRoot });
+          }
+          res.writeHead(200, {
+            'content-type': fileObj.mimeType,
+            'content-length': fileObj.buffer.length,
+            'cache-control': 'private, no-store',
+            'x-content-type-options': 'nosniff',
+            'referrer-policy': 'no-referrer',
+            'x-jenan-sha256': fileObj.sha256,
+            'x-jenan-pool': profile.pool,
+            'x-jenan-consumed': consume ? 'true' : 'false',
+            'content-disposition': `inline; filename="${fileObj.fileName}"`,
+          });
+          res.end(fileObj.buffer);
+          return;
+        }
+        return send(res, 404, { error: 'Route unavailable' });
+      }
+
+      // Hard isolation: EVERY sovereign Intelligence World route returns 404!
+      return send(res, 404, { error: 'Route unavailable' });
+    } catch (err) {
+      if (!res.headersSent) fail(res, err);
+    }
+  });
+
+  server.on('close', () => {
+    if (sweepTimer) clearInterval(sweepTimer);
+  });
+
+  return { server, db, securityDb, storageRoot, profile };
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const host = process.env.JENAN_ENGINES_BIND_HOST ?? '127.0.0.1';
+  if (!['127.0.0.1', '::1'].includes(host)) {
+    throw new Error('Isolated engines worker only permits loopback binding (place behind TLS/mTLS proxy)');
+  }
+  const poolKey = (process.env.JENAN_ENGINE_POOL ?? 'all').trim().toLowerCase();
+  const profile = ENGINE_WORKER_PROFILES[poolKey];
+  if (!profile) throw new Error(`Invalid JENAN_ENGINE_POOL: ${poolKey}`);
+  const port = Number(process.env.JENAN_ENGINES_PORT ?? profile.defaultPort);
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+    throw new Error('Invalid JENAN_ENGINES_PORT');
+  }
+  const { server } = createEnginesWorkerServer({ pool: poolKey });
+  server.listen(port, host, () => {
+    console.log(`JENAN CORE ENGINES WORKER [pool=${poolKey}] listening on http://${host}:${port}`);
+  });
+}

@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { openJsonField, openTextField, sealJsonField, sealTextField } from './security/record-cipher.mjs';
 
 const bundledCatalog = JSON.parse(gunzipSync(Buffer.from(readFileSync(new URL('../assets/catalog/CATALOG_BUNDLE.b64', import.meta.url), 'utf8').trim(), 'base64')).toString('utf8'));
 export const CATALOG = Object.freeze({ genes: bundledCatalog.genes, robots: bundledCatalog.robots });
@@ -90,7 +91,12 @@ function transition(db, order, expected, next, actor, more = {}) {
 }
 function publicOrder(o, withDetails = false) {
   const base = { id:o.id, world:o.world, kind:o.kind, title:o.title, specialization:o.specialization, quantity:o.quantity, state:o.state, createdAt:o.created_at, updatedAt:o.updated_at };
-  return withDetails ? { ...base, description:o.description, priority:o.priority, result:o.state==='DELIVERED' ? parse(o.result) : null } : base;
+  if (!withDetails) return base;
+  const description = openTextField(o.description, { world: o.world, domain: 'orders', rowId: o.id, field: 'description' });
+  const result = o.state === 'DELIVERED'
+    ? openJsonField(o.result, { world: o.world, domain: 'orders', rowId: o.id, field: 'result' })
+    : null;
+  return { ...base, description, priority: o.priority, result };
 }
 export function createOrder(db, world, input) {
   world = requireText(world, 'world', 70);
@@ -108,11 +114,13 @@ export function createOrder(db, world, input) {
   return transaction(db, () => {
     const previous = row(db, 'SELECT * FROM orders WHERE world=? AND idempotency=?', world, key);
     if (previous) {
-      if ([kind,title,description,specialization,quantity,priority].some((v,i)=>v!==[previous.kind,previous.title,previous.description,previous.specialization,previous.quantity,previous.priority][i])) throw new DomainError('Idempotency key already used with different order',409);
+      const prevDesc = openTextField(previous.description, { world: previous.world, domain: 'orders', rowId: previous.id, field: 'description' });
+      if ([kind,title,description,specialization,quantity,priority].some((v,i)=>v!==[previous.kind,previous.title,prevDesc,previous.specialization,previous.quantity,previous.priority][i])) throw new DomainError('Idempotency key already used with different order',409);
       return { order:publicOrder(previous), created:false };
     }
     const orderId=id(), t=now();
-    execute(db,'INSERT INTO orders (id,world,idempotency,kind,title,description,specialization,quantity,priority,state,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',orderId,world,key,kind,title,description,specialization,quantity,priority,'SALES_REVIEW',t,t);
+    const storedDescription = sealTextField(description, { world, domain: 'orders', rowId: orderId, field: 'description' });
+    execute(db,'INSERT INTO orders (id,world,idempotency,kind,title,description,specialization,quantity,priority,state,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',orderId,world,key,kind,title,storedDescription,specialization,quantity,priority,'SALES_REVIEW',t,t);
     audit(db,'order.received',`world:${world}`,orderId,{kind,specialization,quantity});
     return {order:publicOrder(getOrder(db,orderId)),created:true};
   });
@@ -160,7 +168,9 @@ export function submitTaskResult(db,orderId,input){
   if (!evidence.length) throw new DomainError('Results need evidence');
   return transaction(db,()=>{
     const o=getOrder(db,orderId);if(o.kind!=='TASK') throw new DomainError('Not a task');
-    return publicOrder(transition(db,o,['TASK_QUEUED'],'AWAITING_QUALITY','operations',{result:json({summary}),result_evidence:json(evidence)}),true);
+    const sealedResult = sealJsonField({ summary }, { world: o.world, domain: 'orders', rowId: o.id, field: 'result' });
+    const sealedEvidence = sealJsonField(evidence, { world: o.world, domain: 'orders', rowId: o.id, field: 'result_evidence' });
+    return publicOrder(transition(db,o,['TASK_QUEUED'],'AWAITING_QUALITY','operations',{result:sealedResult,result_evidence:sealedEvidence}),true);
   });
 }
 export function approveDelivery(db, orderId) {
@@ -170,8 +180,12 @@ export function approveDelivery(db, orderId) {
     const delivered=transition(db,o,expected,'DELIVERED','quality');
     if(o.kind==='ROBOT') execute(db,"UPDATE inventory SET state='DELIVERED' WHERE reserved_order=?",o.id);
     if(o.kind==='TASK'){
-      const result=parse(o.result);const evidence=parse(o.result_evidence);
-      execute(db,'INSERT INTO experiences VALUES (?,?,?,?,?,?,?,?,?)',id(),o.id,o.world,o.title,result.summary,json(evidence),'DRAFT',null,now());
+      const result = openJsonField(o.result, { world: o.world, domain: 'orders', rowId: o.id, field: 'result' });
+      const evidence = openJsonField(o.result_evidence, { world: o.world, domain: 'orders', rowId: o.id, field: 'result_evidence' });
+      const expId = id();
+      const sealedContent = sealTextField(result.summary, { world: o.world, domain: 'experiences', rowId: expId, field: 'content' });
+      const sealedExpEvidence = sealJsonField(evidence, { world: o.world, domain: 'experiences', rowId: expId, field: 'evidence' });
+      execute(db,'INSERT INTO experiences VALUES (?,?,?,?,?,?,?,?,?)',expId,o.id,o.world,o.title,sealedContent,sealedExpEvidence,'DRAFT',null,now());
       audit(db,'experience.drafted','operations',o.id,{world:o.world});
     }
     return publicOrder(delivered,true);
@@ -191,7 +205,9 @@ export function createKnowledge(db,input,author='owner') {
   const mission=input.mission?requireText(input.mission,'mission',140):null;
   const evidence=requiredArray(input.evidence??[],'evidence',50);
   return transaction(db,()=>{
-    const knowledgeId=id();execute(db,'INSERT INTO knowledge VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',knowledgeId,title,content,specialization,scope,ownerWorld,mission,source,json(evidence),author,null,'DRAFT',now(),null);
+    const knowledgeId=id();
+    const storedContent = sealTextField(content, { world: ownerWorld || 'shared', domain: 'knowledge', rowId: knowledgeId, field: 'content' });
+    execute(db,'INSERT INTO knowledge VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',knowledgeId,title,storedContent,specialization,scope,ownerWorld,mission,source,json(evidence),author,null,'DRAFT',now(),null);
     audit(db,'knowledge.drafted',author,knowledgeId,{specialization,scope});return { id:knowledgeId,status:'DRAFT' };
   });
 }
@@ -214,9 +230,13 @@ export function knowledgeForRobot(db,context) {
   const specialization=requireText(context?.specialization,'specialization',140);
   const mission=context.mission?requireText(context.mission,'mission',140):null;
   // A robot only receives a narrow per-task projection. DRAFT, other-world, and unrelated mission data never flow out.
-  return rows(db,`SELECT id,title,content,specialization,source,reviewed_at FROM knowledge
+  return rows(db,`SELECT id,title,content,specialization,source,owner_world,reviewed_at FROM knowledge
      WHERE status='APPROVED' AND specialization=? AND (scope='SHARED' OR (scope='WORLD' AND owner_world=?))
-     AND (mission IS NULL OR mission=?) ORDER BY reviewed_at DESC LIMIT 30`,specialization,world,mission);
+     AND (mission IS NULL OR mission=?) ORDER BY reviewed_at DESC LIMIT 30`,specialization,world,mission)
+    .map(({ owner_world: ownerW, content: rawContent, ...rest }) => ({
+      ...rest,
+      content: openTextField(rawContent, { world: ownerW || 'shared', domain: 'knowledge', rowId: rest.id, field: 'content' }),
+    }));
 }
 export function proposeExperiment(db,input) {
   const parents=requiredArray(input?.parents,'parents',8),candidate=requiredArray(input?.geneIds,'geneIds',60);

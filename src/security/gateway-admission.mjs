@@ -15,7 +15,11 @@ export const BRIDGE_OPERATIONS=Object.freeze({
   'POST /api/bridge/orders':'orders:create',
   'GET /api/bridge/orders':'orders:read',
   'GET /api/bridge/results':'results:read',
+  'GET /api/bridge/engines/catalog':'engines:catalog',
+  'POST /api/bridge/engines/execute':'engines:execute',
+  'GET /api/bridge/engines/jobs':'engines:read',
 });
+const ENGINE_ARTIFACT_ROUTE_RE=/^\/api\/bridge\/engines\/artifacts\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/i;
 const validWorld=/^[a-z][a-z0-9_-]{1,69}$/;
 const validOperation=/^[a-z][a-z0-9_-]*:[a-z][a-z0-9_-]*$/;
 function allowedEntry(entry){
@@ -29,11 +33,12 @@ function extractBearer(value){
     throw new DomainError('Unauthorized world',401);
   return value.slice(7);
 }
-export function createWorldGatewayAdmission(immunity,{worldPermissions,maxBodyBytes=120_000}={}){
+export function createWorldGatewayAdmission(immunity,{worldPermissions,maxBodyBytes=120_000,maxEngineBodyBytes=15*1024*1024}={}){
   if(!immunity||typeof immunity.authorize!=='function'||
       typeof immunity.assertWorldEpoch!=='function'||!worldPermissions||
       typeof worldPermissions!=='object'||Array.isArray(worldPermissions)||
-      !Number.isSafeInteger(maxBodyBytes)||maxBodyBytes<1||maxBodyBytes>2_000_000)
+      !Number.isSafeInteger(maxBodyBytes)||maxBodyBytes<1||maxBodyBytes>2_000_000||
+      !Number.isSafeInteger(maxEngineBodyBytes)||maxEngineBodyBytes<maxBodyBytes||maxEngineBodyBytes>25*1024*1024)
     throw new Error('Invalid gateway configuration');
   const policies=new Map(Object.entries(worldPermissions).map(([world,config])=>{
     if(!validWorld.test(world))throw new Error('Invalid configured world');
@@ -46,6 +51,12 @@ export function createWorldGatewayAdmission(immunity,{worldPermissions,maxBodyBy
       throw new DomainError('Unrecognized world principal',403);
     immunity.assertWorldEpoch(principal.world,principal.credentialEpoch);
     return true;
+  };
+  const resolveBridgePermission=(method,path)=>{
+    const direct=BRIDGE_OPERATIONS[method+' '+path];
+    if(direct)return direct;
+    if(method==='GET'&&ENGINE_ARTIFACT_ROUTE_RE.test(path))return 'engines:read';
+    return null;
   };
   return Object.freeze({
     assertActive,
@@ -61,9 +72,10 @@ export function createWorldGatewayAdmission(immunity,{worldPermissions,maxBodyBy
      */
     authorizeOperation({authorization,method,path,contentLength=null}){
       if(typeof method!=='string'||typeof path!=='string')throw new DomainError('Invalid route',400);
-      const permission=BRIDGE_OPERATIONS[method+' '+path];
+      const permission=resolveBridgePermission(method,path);
       if(!permission)throw new DomainError('Route unavailable',404);
-      if(contentLength!==null&&(!Number.isSafeInteger(contentLength)||contentLength<0||contentLength>maxBodyBytes))
+      const effectiveMax=permission==='engines:execute'?maxEngineBodyBytes:maxBodyBytes;
+      if(contentLength!==null&&(!Number.isSafeInteger(contentLength)||contentLength<0||contentLength>effectiveMax))
         throw new DomainError('Payload too large',413);
       const token=extractBearer(authorization);
       const principal=immunity.authorize(token);

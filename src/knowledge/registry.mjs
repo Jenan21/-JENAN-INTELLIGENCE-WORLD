@@ -11,6 +11,7 @@ import { DomainError } from '../core.mjs';
 import { computeDataCenterVersionChecksum, dataCenterVersionChecksumMatches } from './version-checksum.mjs';
 import { rankVersions } from './version-selection.mjs';
 import { detectSensitiveIdentifiers } from './reference-classifier.mjs';
+import { openTextField, sealTextField } from '../security/record-cipher.mjs';
 
 const q = (db,sql,...args) => db.prepare(sql).get(...args);
 const query = (db,sql,...args) => db.prepare(sql).all(...args);
@@ -156,8 +157,14 @@ export function submitCentralKnowledgeVersion(db,input,actor){
       source_published_at:sourcePublished?.toISOString()??null,
       expires_at:expires?.toISOString()??null};
     const checksum=computeDataCenterVersionChecksum(parts(source,record));
+    const storedContent = sealTextField(content, {
+      world: source.owner_world || 'shared',
+      domain: 'central-knowledge',
+      rowId: id,
+      field: 'content',
+    });
     exec(db,'INSERT INTO central_knowledge_versions(id,source_id,version_no,title,content,evidence_status,origin,provenance,mission,checksum,state,author_id,created_at,source_published_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      id,source.id,no,title,content,evidenceStatus,origin,record.provenance,mission,checksum,'DRAFT',actor.id,iso(),record.source_published_at,record.expires_at);
+      id,source.id,no,title,storedContent,evidenceStatus,origin,record.provenance,mission,checksum,'DRAFT',actor.id,iso(),record.source_published_at,record.expires_at);
     log(db,actor,'version.drafted',id,{sourceId:source.id,version:no,evidenceStatus});
     return {id,sourceId:source.id,version:no,state:'DRAFT',checksum};
   });
@@ -174,7 +181,16 @@ export function reviewCentralKnowledgeVersion(db,versionId,decision,actor){
     const source=getSource(db,version.source_id);
     if (decision==='APPROVED' && version.version_no <= source.current_version)
       throw new DomainError('Cannot publish a stale knowledge version',409);
-    if (!dataCenterVersionChecksumMatches(parts(source,version),version.checksum))
+    const openedVersion = {
+      ...version,
+      content: openTextField(version.content, {
+        world: source.owner_world || 'shared',
+        domain: 'central-knowledge',
+        rowId: version.id,
+        field: 'content',
+      }),
+    };
+    if (!dataCenterVersionChecksumMatches(parts(source,openedVersion),version.checksum))
       throw new DomainError('Knowledge checksum mismatch',409);
     const when=decision==='APPROVED'?iso():null;
     exec(db,'UPDATE central_knowledge_versions SET state=?,reviewer_id=?,published_at=? WHERE id=?',
@@ -255,7 +271,17 @@ export function retrieveCertifiedRobotKnowledge(db,input,at=new Date()){
     if (!source.allow_retrieval || source.license_class==='RESTRICTED' || source.specialty!==p.specialization ||
       (source.scope==='WORLD'&&source.owner_world!==p.world)) continue;
     const versions=query(db,'SELECT * FROM central_knowledge_versions WHERE source_id=? AND state=?',
-      source.id,'APPROVED').filter(v=>v.version_no===source.current_version &&
+      source.id,'APPROVED')
+      .map(v => ({
+        ...v,
+        content: openTextField(v.content, {
+          world: source.owner_world || 'shared',
+          domain: 'central-knowledge',
+          rowId: v.id,
+          field: 'content',
+        }),
+      }))
+      .filter(v=>v.version_no===source.current_version &&
         (v.mission===null||v.mission===mission)&&v.evidence_status==='VERIFIED' &&
         dataCenterVersionChecksumMatches(parts(source,v),v.checksum));
     const ranked=rankVersions(versions.map(v=>({

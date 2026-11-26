@@ -137,6 +137,69 @@ import {
   executeExecutiveDirective,
   buildExecutiveCommandReport,
 } from './executive/executive-command-service.mjs';
+import {
+  CONSTITUTION_POLICY_TIERS,
+  CONSTITUTION_TIER_TEMPLATES,
+  issueRobotConstitution,
+  amendRobotConstitution,
+  revokeRobotConstitution,
+  getActiveRobotConstitution,
+  listRobotConstitutionHistory,
+  evaluateConstitutionAction,
+  getConstitutionCenterSummary,
+} from './factory/robot-constitution-engine.mjs';
+import {
+  registerCustomGene,
+  listAvailableGenes,
+  composeRobotGenome,
+  composeHybridGenome,
+  upgradeRobotGenome,
+  manufactureCustomRobot,
+  getRobotGenome,
+  getCustomGenomeSummary,
+} from './factory/custom-genome-composer.mjs';
+import {
+  registerEncyclopediaDomain,
+  seedMasterEncyclopediaDomains,
+  listEncyclopediaDomains,
+  publishEncyclopediaArticle,
+  reviewEncyclopediaArticle,
+  discoverKnowledgeResources,
+  broadcastRobotExperience,
+  reviewExperienceBroadcast,
+  queryPublishedDomainExperiences,
+  inheritDomainExperiencesForRobot,
+  packageEncyclopediaBundleForAcademy,
+  getEncyclopediaAndExperienceSummary,
+} from './knowledge/encyclopedia-and-experience-hub.mjs';
+import {
+  registerDynamicAcademyDomain,
+  reviewAndApplyCurriculumProposal,
+  sendFactoryRobotToAcademy,
+  completeRetrainingAndPromoteRobotGeneration,
+  getAcademySelfEvolutionSummary,
+} from './academy/academy-self-evolution-engine.mjs';
+import {
+  inspectEncryptionCenterStatus,
+  verifyEncryptedRecords,
+  encryptPlaintextRecords,
+  rotateEncryptionKeys,
+  issueRobotCryptographicIdentity,
+  revokeRobotCryptographicIdentity,
+  getRobotCryptographicIdentity,
+  signSovereignAttestation,
+  verifySovereignAttestation,
+} from './security/encryption-center-service.mjs';
+import {
+  submitWorldFulfillmentOrder,
+  approveSalesFulfillmentOrder,
+  executeFactoryAndAcademyFulfillment,
+  sealAndDispatchFulfillmentToWorld,
+  listWorldDeliveries,
+  acknowledgeWorldDelivery,
+  listFulfillmentOrders,
+  getFulfillmentPipelineSummary,
+} from './sales/world-fulfillment-pipeline.mjs';
 import {GeneticRuntimeError} from './factory/genetic-runtime.mjs';
 import {createWorldImmunity} from './security/world-immunity.mjs';
 import {createControlAuthority} from './security/control-authority.mjs';
@@ -482,9 +545,16 @@ export function createServer(options = {}) {
         const robotProduction = summarizeFactoryRobots(db);
         const specialistProfiles = validateSpecialistCatalogIntegrity();
         const robotEvolution = getRobotEvolutionSummary(db);
+        const constitutions = getConstitutionCenterSummary(db);
+        const customGenomes = getCustomGenomeSummary(db);
+        const encyclopediaAndExperience = getEncyclopediaAndExperienceSummary(db);
+        const academySelfEvolution = getAcademySelfEvolutionSummary(db);
+        const encryptionCenter = inspectEncryptionCenterStatus(db, { env: ownerPasswordEnv });
+        const worldFulfillment = getFulfillmentPipelineSummary(db);
         return send(res, 200, {
           name: 'JENAN INTELLIGENCE WORLD', version: '0.6.0-central-engines',
           architectureVersion: '2.1.0-secret-world-production-and-evolution',
+          sovereignRelease: '3.0.0-complete-intelligence-world',
           source: 'private-local-engine', observedAt: new Date().toISOString(),
           overview: getOverview(db), recentOrders, recentExperiments,
           immunity: immuneSummary,
@@ -497,6 +567,12 @@ export function createServer(options = {}) {
           specialistProfiles,
           robotProduction,
           robotEvolution,
+          constitutions,
+          customGenomes,
+          encyclopediaAndExperience,
+          academySelfEvolution,
+          encryptionCenter,
+          worldFulfillment,
           centralEngines,
           sales: salesSummary,
           orchestration: orchestrationSummary,
@@ -504,21 +580,27 @@ export function createServer(options = {}) {
           components: [
             { key: 'bridge', label: 'جسر الطلبات والعوالم', status: 'PROTOTYPE' },
             { key: 'sales', label: 'المبيعات والنمو التجاري والأسعار (zero-PII)', status: 'READY' },
+            { key: 'world_fulfillment_pipeline', label: 'خط أنابيب طلبيات العوالم الموحّد (مبيعات → مصنع → أكاديمية → تشفير → تسليم موقّع)', status: 'READY' },
             { key: 'knowledge', label: 'مركز المعلومات الموحد', status: 'LOCAL_ENGINE' },
             { key: 'versioned_knowledge_center', label: 'إدارة المعرفة المُرقَّمة والمنح والاستيراد الآمن', status: 'OPERATIONAL' },
+            { key: 'encyclopedia_and_experience_hub', label: 'الموسوعات العلمية الشاملة + مخزن بث وتوريث خبرات الروبوتات', status: 'READY' },
             { key: 'academy', label: 'الأكاديمية والتدريب والتأهيل', status: 'LOCAL_ENGINE' },
+            { key: 'academy_self_evolution', label: 'التطوير الذاتي للأكاديمية + الإرسال التلقائي من المصنع وإعادة التأهيل', status: 'READY' },
             { key: 'specialist_profiles_catalog', label: 'كتالوج التخصصات 17 وهويات الروبوتات الدفاعية (17+20+8)', status: specialistProfiles.valid ? 'READY' : 'DEGRADED' },
             { key: 'advertising_academy', label: 'مصنّف الأكاديمية التخصصي: التسويق الإعلاني (مناهج + محركات + طباعة)', status: academyClassifications.advertisingMarketingReady ? 'READY' : 'NOT_PROVISIONED' },
             { key: 'factory', label: 'مصنع الروبوتات وإدارة القوى الرقمية', status: 'LOCAL_ENGINE' },
+            { key: 'freeform_genome_composer', label: 'مُركّب الجينات والصفات الحر بلا قيود برمجية (682+ جين مخصص وتهجين أجيال)', status: 'READY' },
+            { key: 'robot_constitutions', label: 'محرك دستور وسياسات الروبوتات الديناميكية عند الإنتاج (مقيّد / قسم / سقف / بلا حدود / مخصص)', status: 'READY' },
             { key: 'robot_production_engine', label: 'محرك إنتاج الروبوتات والتغطية 9×4 والتوريد (شراء/إيجار)', status: 'READY' },
             { key: 'robot_evolution_rd', label: 'محرك التطوير المستمر والخبرة والترقية الجيلية (R&D)', status: 'OPERATIONAL' },
             { key: 'genetics', label: 'المختبر الجيني وتطوير الروبوتات', status: 'LOCAL_PILOT' },
             { key: 'orchestration', label: 'مركز إسناد المهام وإدارة العمليات', status: 'OPERATIONAL' },
             { key: 'documents', label: 'إدارة المعرفة والوثائق والسجلات', status: 'LOCAL_ENGINE' },
+            { key: 'encryption_identity_center', label: 'مركز التشفير وتدوير المفاتيح والهوية التشفيرية Ed25519 للروبوتات والدساتير', status: 'READY' },
             { key: 'immunity', label: 'منظومة المناعة والتشفير والصلاحيات', status: worldGateway ? 'ENFORCED' : 'LOCAL_ENGINE' },
             { key: 'monitoring', label: 'التقييم والمراقبة والتحسين المستمر', status: 'LOCAL_ENGINE' },
             { key: 'creative_studio', label: 'استوديو التصميم والصور والخطوط والطباعة (Creative & Print Studio)', status: 'READY' },
-            { key: 'software_engines', label: 'محركات عالم البرمجيات (PDF + Excel/decimal.js + Word + Files/QR)', status: 'READY' },
+            { key: 'software_engines', label: 'محركات عالم البرمجيات (PDF + Excel/decimal.js + Word + Files/QR + Clean Hygiene)', status: 'READY' },
             { key: 'design_brand_docs_engines', label: 'محركات الشعارات والبروشورات والخطابات الرسمية والسيرة الذاتية ATS', status: 'READY' },
             { key: 'marketing_social_web_engines', label: 'محركات التسويق والتواصل الاجتماعي والإعلانات وصفحات الهبوط', status: 'READY' },
             { key: 'business_analysis_engines', label: 'محركات تحليلات وتشخيص عالم الأعمال (13 محركاً حتمياً بـ decimal.js)', status: 'READY' },
@@ -764,12 +846,20 @@ export function createServer(options = {}) {
         path.startsWith('/api/v1/factory/') ||
         path.startsWith('/api/v1/evolution/') ||
         path.startsWith('/api/v1/knowledge/') ||
+        path.startsWith('/api/v1/encyclopedia/') ||
+        path.startsWith('/api/v1/experiences/') ||
+        path.startsWith('/api/v1/encryption/') ||
+        path.startsWith('/api/v1/fulfillment/') ||
         path.startsWith('/api/bridge/owner/executive/') ||
         path.startsWith('/api/bridge/owner/sales/') ||
         path.startsWith('/api/bridge/owner/orchestration/') ||
         path.startsWith('/api/bridge/owner/factory/') ||
         path.startsWith('/api/bridge/owner/evolution/') ||
-        path.startsWith('/api/bridge/owner/knowledge/')
+        path.startsWith('/api/bridge/owner/knowledge/') ||
+        path.startsWith('/api/bridge/owner/encyclopedia/') ||
+        path.startsWith('/api/bridge/owner/experiences/') ||
+        path.startsWith('/api/bridge/owner/encryption/') ||
+        path.startsWith('/api/bridge/owner/fulfillment/')
       ) {
         if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
         const auth = req.headers.authorization || '';
@@ -1125,6 +1215,263 @@ export function createServer(options = {}) {
           const status = resIntake.status === 'REJECTED' ? 422 : resIntake.status === 'SKIPPED' ? 200 : 201;
           return send(res, status, resIntake);
         }
+
+        // Dynamic Robot Constitutions & Free-Form Genome Composer
+        if (req.method === 'GET' && sub === '/api/v1/factory/constitutions/summary') {
+          return send(res, 200, {
+            summary: getConstitutionCenterSummary(db),
+            tiers: CONSTITUTION_POLICY_TIERS,
+            templates: CONSTITUTION_TIER_TEMPLATES,
+          });
+        }
+        if (req.method === 'GET' && sub === '/api/v1/factory/constitutions/active') {
+          const robotId = url.searchParams.get('robotId') || '';
+          const found = getActiveRobotConstitution(db, robotId, { env: ownerPasswordEnv });
+          if (!found) return send(res, 404, { error: 'Active constitution not found' });
+          return send(res, 200, found);
+        }
+        if (req.method === 'GET' && sub === '/api/v1/factory/constitutions/history') {
+          const robotId = url.searchParams.get('robotId') || '';
+          return send(res, 200, { versions: listRobotConstitutionHistory(db, robotId, { env: ownerPasswordEnv }) });
+        }
+        if (req.method === 'POST' && sub === '/api/v1/factory/constitutions/issue') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, issueRobotConstitution(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/factory/constitutions/amend') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 200, amendRobotConstitution(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/factory/constitutions/revoke') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 200, revokeRobotConstitution(db, b, actor));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/factory/constitutions/evaluate') {
+          const b = await requestBody(req);
+          resolvePortalActor(b);
+          return send(res, 200, evaluateConstitutionAction(db, b, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'GET' && sub === '/api/v1/factory/genomes/genes') {
+          const category = url.searchParams.get('category') || null;
+          const query = url.searchParams.get('q') || '';
+          const limit = Number(url.searchParams.get('limit') || 100);
+          return send(res, 200, listAvailableGenes(db, { category, query, limit }));
+        }
+        if (req.method === 'GET' && sub === '/api/v1/factory/genomes/active') {
+          const robotId = url.searchParams.get('robotId') || '';
+          const found = getRobotGenome(db, robotId, { env: ownerPasswordEnv });
+          if (!found) return send(res, 404, { error: 'Active composed genome not found' });
+          return send(res, 200, found);
+        }
+        if (req.method === 'POST' && sub === '/api/v1/factory/genomes/genes/register') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, registerCustomGene(db, b, actor));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/factory/genomes/compose') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, composeRobotGenome(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/factory/genomes/hybrid') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, composeHybridGenome(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/factory/genomes/upgrade') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 200, upgradeRobotGenome(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/factory/robots/manufacture-custom') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, manufactureCustomRobot(db, b, actor, { env: ownerPasswordEnv }));
+        }
+
+        // Encyclopedia Domains, Articles, Governed Discovery & Experience Broadcast Hub
+        if (req.method === 'GET' && sub === '/api/v1/encyclopedia/summary') {
+          return send(res, 200, getEncyclopediaAndExperienceSummary(db));
+        }
+        if (req.method === 'GET' && sub === '/api/v1/encyclopedia/domains') {
+          const category = url.searchParams.get('category') || null;
+          const query = url.searchParams.get('q') || '';
+          return send(res, 200, { domains: listEncyclopediaDomains(db, { category, query }) });
+        }
+        if (req.method === 'POST' && sub === '/api/v1/encyclopedia/domains/seed-master') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, seedMasterEncyclopediaDomains(db, actor));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/encyclopedia/domains') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, registerEncyclopediaDomain(db, b, actor));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/encyclopedia/articles') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, publishEncyclopediaArticle(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/encyclopedia/articles/review') {
+          const b = await requestBody(req);
+          resolvePortalActor(b);
+          const reviewer = b.reviewer ?? { id: 'knowledge-reviewer:independent', role: 'KNOWLEDGE_REVIEWER' };
+          return send(res, 200, reviewEncyclopediaArticle(db, b, reviewer));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/encyclopedia/discover') {
+          const b = await requestBody(req);
+          resolvePortalActor(b);
+          return send(res, 200, discoverKnowledgeResources(db, b, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/encyclopedia/bundles') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, packageEncyclopediaBundleForAcademy(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'GET' && sub === '/api/v1/experiences/published') {
+          const domainKey = url.searchParams.get('domainKey');
+          const specialization = url.searchParams.get('specialization') || null;
+          const limit = Number(url.searchParams.get('limit') || 50);
+          return send(res, 200, {
+            experiences: queryPublishedDomainExperiences(
+              db,
+              { domainKeys: domainKey ? [domainKey] : [], specialization, limit },
+              { env: ownerPasswordEnv },
+            ),
+          });
+        }
+        if (req.method === 'POST' && sub === '/api/v1/experiences/broadcast') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, broadcastRobotExperience(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/experiences/review') {
+          const b = await requestBody(req);
+          resolvePortalActor(b);
+          const reviewer = b.reviewer ?? { id: 'knowledge-reviewer:independent', role: 'KNOWLEDGE_REVIEWER' };
+          return send(res, 200, reviewExperienceBroadcast(db, b, reviewer));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/experiences/inherit') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 200, inheritDomainExperiencesForRobot(db, b, actor, { env: ownerPasswordEnv }));
+        }
+
+        // Academy Self-Evolution, Factory->Academy Enrollment & R&D Rehabilitation Promotion
+        if (req.method === 'GET' && sub === '/api/v1/academy/evolution/summary') {
+          return send(res, 200, getAcademySelfEvolutionSummary(db));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/academy/evolution/domains') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, registerDynamicAcademyDomain(db, b, actor));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/academy/evolution/proposals/review') {
+          const b = await requestBody(req);
+          resolvePortalActor(b);
+          const reviewer = b.reviewer ?? { id: 'academy-reviewer:independent', role: 'ACADEMY_REVIEWER' };
+          return send(res, 200, reviewAndApplyCurriculumProposal(db, b, reviewer));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/academy/evolution/send-robot') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, sendFactoryRobotToAcademy(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/evolution/retrain-and-promote') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          const evaluator = b.evaluator ?? actor;
+          const reviewer = b.reviewer ?? { id: 'academy-reviewer:independent', role: 'ACADEMY_REVIEWER' };
+          return send(res, 200, completeRetrainingAndPromoteRobotGeneration(db, b, { evaluator, reviewer }, { env: ownerPasswordEnv }));
+        }
+
+        // Operational Encryption & Cryptographic Identity Center
+        if (req.method === 'GET' && sub === '/api/v1/encryption/status') {
+          return send(res, 200, inspectEncryptionCenterStatus(db, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/encryption/verify') {
+          const b = await requestBody(req);
+          resolvePortalActor(b);
+          return send(res, 200, verifyEncryptedRecords(db, { env: ownerPasswordEnv, tables: b.tables ?? null }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/encryption/encrypt-plaintext') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 200, encryptPlaintextRecords(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/encryption/rotate-keys') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 200, rotateEncryptionKeys(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'GET' && sub === '/api/v1/encryption/identities') {
+          const robotId = url.searchParams.get('robotId') || '';
+          const ident = getRobotCryptographicIdentity(db, robotId);
+          if (!ident) return send(res, 404, { error: 'Robot cryptographic identity not found' });
+          return send(res, 200, ident);
+        }
+        if (req.method === 'POST' && sub === '/api/v1/encryption/identities/issue') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, issueRobotCryptographicIdentity(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/encryption/identities/revoke') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 200, revokeRobotCryptographicIdentity(db, b, actor));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/encryption/attestations/sign') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, signSovereignAttestation(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/encryption/attestations/verify') {
+          const b = await requestBody(req);
+          resolvePortalActor(b);
+          return send(res, 200, verifySovereignAttestation(db, b));
+        }
+
+        // End-to-End World Fulfillment Pipeline (Owner Command Side)
+        if (req.method === 'GET' && sub === '/api/v1/fulfillment/orders') {
+          const worldFilter = url.searchParams.get('world') || null;
+          const stageFilter = url.searchParams.get('stage') || null;
+          return send(res, 200, {
+            summary: getFulfillmentPipelineSummary(db),
+            orders: listFulfillmentOrders(db, { world: worldFilter, stage: stageFilter }),
+          });
+        }
+        if (req.method === 'GET' && sub === '/api/v1/fulfillment/deliveries') {
+          const worldFilter = url.searchParams.get('world') || null;
+          const statusFilter = url.searchParams.get('status') || null;
+          return send(res, 200, {
+            deliveries: listWorldDeliveries(db, { world: worldFilter, status: statusFilter }, { env: ownerPasswordEnv }),
+          });
+        }
+        if (req.method === 'POST' && sub === '/api/v1/fulfillment/orders') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          const resOrd = submitWorldFulfillmentOrder(db, b, actor);
+          return send(res, resOrd.created ? 201 : 200, resOrd);
+        }
+        if (req.method === 'POST' && sub === '/api/v1/fulfillment/orders/approve-sales') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 200, approveSalesFulfillmentOrder(db, b, actor));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/fulfillment/orders/execute') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, executeFactoryAndAcademyFulfillment(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/fulfillment/orders/dispatch') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, sealAndDispatchFulfillmentToWorld(db, b, actor, { env: ownerPasswordEnv }));
+        }
         return send(res, 404, { error: 'Route unavailable' });
       }
       if (path.startsWith('/api/bridge/') || path.startsWith('/api/v1/engines/')) {
@@ -1172,6 +1519,39 @@ export function createServer(options = {}) {
           const orders = listOrders(db, world);
           if (admitted) worldGateway.assertActive(admitted);
           return send(res, 200, { orders });
+        }
+        if (req.method === 'POST' && effectivePath === '/api/bridge/fulfillment/orders') {
+          if (enforcePrelaunchLock) assertApiPreparationLock(req.method, effectivePath);
+          const input = await requestBody(req);
+          if (admitted) worldGateway.assertActive(admitted);
+          const resOrd = submitWorldFulfillmentOrder(
+            db,
+            { ...input, world, requestingWorld: world },
+            { id: `world:${world}`, role: 'WORLD_SERVICE' },
+          );
+          if (admitted) worldGateway.assertActive(admitted);
+          return send(res, resOrd.created ? 201 : 200, resOrd);
+        }
+        if (req.method === 'GET' && effectivePath === '/api/bridge/fulfillment/orders') {
+          const orders = listFulfillmentOrders(db, { world });
+          if (admitted) worldGateway.assertActive(admitted);
+          return send(res, 200, { orders });
+        }
+        if (req.method === 'GET' && effectivePath === '/api/bridge/deliveries') {
+          const deliveries = listWorldDeliveries(db, { world }, { env: ownerPasswordEnv });
+          if (admitted) worldGateway.assertActive(admitted);
+          return send(res, 200, { deliveries });
+        }
+        if (req.method === 'POST' && effectivePath === '/api/bridge/deliveries/ack') {
+          const input = await requestBody(req);
+          if (admitted) worldGateway.assertActive(admitted);
+          const ack = acknowledgeWorldDelivery(
+            db,
+            { deliveryId: input.deliveryId, world, receiptNotes: input.receiptNotes ?? null },
+            { id: `world:${world}`, role: 'WORLD_SERVICE' },
+          );
+          if (admitted) worldGateway.assertActive(admitted);
+          return send(res, 200, ack);
         }
         if (req.method === 'GET' && effectivePath === '/api/bridge/engines/catalog') {
           const catalog = getCentralEngineCatalog(db, { world });

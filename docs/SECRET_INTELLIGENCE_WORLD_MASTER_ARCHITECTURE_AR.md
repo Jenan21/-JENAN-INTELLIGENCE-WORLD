@@ -1,23 +1,44 @@
 # المخطط المعماري والقيادي الشامل — عالم الذكاء السري (`JENAN SECRET INTELLIGENCE WORLD`)
 
-> **الإصدار المعماري:** `2.1.0-secret-world-production-and-evolution`  
+> **الإصدار السيادي المكتمل:** `3.0.0-complete-intelligence-world` (متوافق مع `2.1.0-secret-world-production-and-evolution`)  
 > **المستودع الحصري:** `Jenan21/-JENAN-INTELLIGENCE-WORLD`  
-> **الحالة الدستورية:** عزل تام عن بيانات العملاء (`Stateless / Zero-PII Payload`) + دقة عشرية `decimal.js@34` + صفر تلفيق.
+> **الحالة الدستورية:** عزل تام عن بيانات العملاء (`Stateless / Zero-PII Payload`) + دقة عشرية `decimal.js` + صفر تلفيق + قفل تفعيل المالك (`Owner Launch Lock`).  
 > **مرجع نقل المصنع والأكاديمية والتطوير:** انظر [`docs/ROBOT_PRODUCTION_ACADEMY_EVOLUTION_MIGRATION_AR.md`](ROBOT_PRODUCTION_ACADEMY_EVOLUTION_MIGRATION_AR.md).
 
 ---
 
-## 1. مبدأ السيادة وعزل البيانات (Data Sovereignty Architecture)
+## 1. مبدأ السيادة واكتمال المنظومة (100% Ready Except External Wiring)
 
-وفق التوجيه الاستراتيجي لمالك منصة جنان برو:
-1. **عالم الذكاء السري (`-JENAN-INTELLIGENCE-WORLD`)** يدير **100%** من:
-   - جميع المحركات التشغيلية والتحليلية والمكانية المركزية (**28 محركاً** موزعة على **5 أحواض عزل Bulkhead Pools**).
-   - **مصنع إنتاج الروبوتات (`src/factory/`)** ومختبر الجينات والاعتماد المرجعي.
-   - **الأكاديمية والتأهيل (`src/academy/`)** بما فيها التصنيف المهني ووعي الدفاع ضد روبوتات الظلام.
-   - **مركز إسناد المهام والعمليات (`src/orchestration/`)** وسجل التدقيق المتسلسل المشفر بـ SHA-256.
-   - **قسم المبيعات والنمو التجاري (`src/sales/`)** (باقات، تسعير وهامش دقيق، قمع تحويل، وفرص بمُعرّفات مجهّلة `tenantRef`).
-   - **الإدارة العليا والحوكمة (`src/executive/`)** وسجل العوالم وزر الإيقاف الفوري (`Kill-Switch`) وعزل العوالم (`Quarantine`).
-2. **بيانات العملاء الحساسة (PII):** تبقى حصرًا في قاعدة بيانات كل عالم مستقل (`biz.jenanpro.sa`, `stores.jenanpro.sa`, `tools.jenanpro.sa`) ولا تدخل عالم الذكاء السري مطلقًا. يقوم `src/security/data-sovereignty-guard.mjs` برفض أي طلب يحوي هوية وطنية/إقامة، آيبان (IBAN)، بطاقات دفع، بريد إلكتروني، هاتف، أو أسماء عملاء صريحة (`HTTP 422`).
+وفق التوجيه الاستراتيجي لمالك منصة جنان برو، يمتلك **عالم الذكاء السري (`-JENAN-INTELLIGENCE-WORLD`)** الآن **100%** من جميع المقومات والمحركات والأقسام دون أي نقص برمجي قبل الربط الإنتاجي:
+1. **منظومة المحركات المركزية الـ 29 عبر 5 أحواض عزل (5 Bulkhead Pools):**
+   - `software` (`4321` — **5 محركات**): `pdf`, `sheets`, `docs`, `files` (شاملاً `fileIntegrity`/`fileCompare`/`dataFormat`/`zipExtract`), و`clean` (`clean-hygiene-engine.mjs`).
+   - `design` (`4322` — **4 محركات**): `creative`, `brand`, `brochure`, `documents`.
+   - `marketing` (`4323` — **3 محركات**): `social`, `ads`, `web`.
+   - `business-analysis` (`4324` — **13 محركاً حتمياً بـ `decimal.js`**): 7 تحليلية + 6 تشخيصية.
+   - `spatial-maps` (`4325` — **4 محركات مكانية**): `site-suitability`, `spatial-routing`, `geofence-catchment`, `map-layers`.
+2. **مصنع الروبوتات الحر + مُركّب الجينات والصفات بلا قيود برمجية (`src/factory/custom-genome-composer.mjs`):**
+   - تسجيل أي جين أو سمة أو قدرة مخصّصة ديناميكياً فوق الـ **682 مواصفة جينية** والـ **475 مخططاً** بلا قيد مخطط ثابت.
+   - تركيب روبوت مخصّص بالكامل (`manufactureCustomRobot`)، وتهجين جينوم من والدَين أو أكثر (`composeHybridGenome`)، وترقية الأجيال (`upgradeRobotGenome`).
+3. **محرك دستور وسياسات الروبوتات الديناميكية عند بدء الإنتاج (`src/factory/robot-constitution-engine.mjs`):**
+   - إصدار دستور مستقل مُرقَّم لكل روبوت لحظة إنتاجه يختلف حسب دوره: مقيّد (`RESTRICTED`)، مختص بقسم/عالم (`DEPARTMENT_SCOPED`)، بحدود وسقوف مالية ومهامية دقيقة بـ `decimal.js` (`CAPPED_AUTONOMY`)، بلا حدود تشغيلية داخل السياج السيادي (`UNBOUNDED_SOVEREIGN`)، أو بنود دستورية مخصصة بالكامل (`CUSTOM`).
+   - محرك فرض حتمي فوري (`evaluateConstitutionAction`) يغلق بأمان (`Fail-Closed`) دون دستور نشط ويخضع دوماً لزر الإيقاف العام `Kill-Switch`.
+4. **الأكاديمية والتطوير الذاتي للمناهج (`src/academy/academy-self-evolution-engine.mjs` + `src/academy/*`):**
+   - إنشاء كليات وتخصصات وبرامج جديدة ديناميكياً في قاعدة البيانات (`registerDynamicAcademyDomain`).
+   - إغلاق حلقة التطوير الذاتي للأكاديمية (`reviewAndApplyCurriculumProposal`) باعتماد مقترحات التطوير وإصدار نسخ مناهج ودروس ومهارات جديدة آلياً.
+   - جسر تلقائي (`sendFactoryRobotToAcademy`) يرسل كل روبوت منتَج من المصنع مباشرة إلى مساره الدراسي مزوّداً بحزمة الموسوعة التخصصية وخبرات الروبوتات السابقة.
+5. **مركز المعلومات والموسوعات الشاملة + مخزن بث وتوريث خبرات الروبوتات (`src/knowledge/encyclopedia-and-experience-hub.mjs`):**
+   - 12 موسوعة علمية تأسيسية (البرمجة والذكاء الاصطناعي، الفلسفة والمنطق، اللغات، التصميم، التسويق، إدارة الأعمال، المال والمحاسبة، التداول والأسواق، المبيعات، القانون، الأمن السيبراني، العلوم والهندسة) مع قابلية إضافة موسوعات لا نهائية بلا قيود.
+   - محرك الاكتشاف المحوكم (`discoverKnowledgeResources`) وواجهات فحص الملفات ClamAV وOCR بوضع Fail-Closed.
+   - **مركز بث وتوريث الخبرات:** يبث كل روبوت خبراته ومهاراته الميدانية الموثَّقة (`broadcastRobotExperience`) وبعد المراجعة المستقلة يرثها تلقائياً كل روبوت جديد في نفس المجال (`inheritDomainExperiencesForRobot`).
+6. **مركز التشفير وتدوير المفاتيح والهوية التشفيرية (`src/security/encryption-center-service.mjs`):**
+   - تشفير السجلات النصية القديمة (`encryptPlaintextRecords`)، التحقق الشامل (`verifyEncryptedRecords`)، وتدوير مفاتيح `AES-256-GCM` بوضعي `rewrap` و`reencrypt` (`rotateEncryptionKeys`) عبر كافة الجداول الحساسة.
+   - إصدار هوية تشفيرية `Ed25519` مستقلة لكل روبوت (`issueRobotCryptographicIdentity`) وتوقيع الدساتير والجينومات والشهادات ووثائق التسليم والتحقق منها (`signSovereignAttestation` / `verifySovereignAttestation`).
+7. **مركز التطوير والتأهيل للروبوتات (`src/evolution/robot-evolution-and-rd-engine.mjs` + `completeRetrainingAndPromoteRobotGeneration`):**
+   - مراقبة الأداء والتعليق التلقائي وإعادة التأهيل ثم ترقية الجينوم والجيل (`generation + 1`) وفك التعليق وإعادة بث دروس التأهيل لمركز الخبرات.
+8. **قسم المبيعات وخط أنابيب طلبيات وتسليم العوالم الموحّد (`src/sales/world-fulfillment-pipeline.mjs`):**
+   - استقبال طلبيات المهام والروبوتات من أي عالم مخوّل عبر `/api/bridge/fulfillment/orders` ← تسعير `decimal.js` واعتماد المبيعات ← الإنتاج المخصّص والدستور ← الدراسة الأكاديمية والموسوعات وتوريث الخبرات ← الشهادة المستقلة ← التوقيع التشفيري `Ed25519` ← التسليم المعزول للعالم الطالب حصراً عبر `/api/bridge/deliveries` و`/api/bridge/deliveries/ack`.
+9. **الإدارة العليا والحوكمة (`src/executive/`):** سجل العوالم وزر الإيقاف الفوري (`Kill-Switch`) وعزل العوالم (`Quarantine`).
+10. **بيانات العملاء الحساسة (PII):** تبقى حصرًا في قاعدة بيانات كل عالم مستقل ولا تدخل عالم الذكاء السري مطلقًا (`data-sovereignty-guard.mjs` → `HTTP 422`).
 
 ---
 

@@ -135,7 +135,7 @@ test('Departments integration: Factory profiles, Academy taxonomy, Orchestration
     assert.equal(dir.status, 'EXECUTED');
 
     const report = buildExecutiveCommandReport(db);
-    assert.equal(report.multiWorldRegistry.totalCentralEngines, 28);
+    assert.equal(report.multiWorldRegistry.totalCentralEngines, 29);
     assert.equal(report.multiWorldRegistry.totalIsolatedPools, 5);
   } finally {
     db.close();
@@ -211,7 +211,7 @@ test('HTTP Sovereign Endpoints (/api/v1/* & Business World Bridge) enforce auth,
     assert.equal(execOv.status, 200);
     const execJson = await execOv.json();
     assert.equal(execJson.sovereigntyPolicy.customerPiiStored, false);
-    assert.equal(execJson.multiWorldRegistry.totalCentralEngines, 28);
+    assert.equal(execJson.multiWorldRegistry.totalCentralEngines, 29);
 
     const taxRes = await fetch(`${base}/api/v1/academy/taxonomy?q=SAFE`, {
       headers: { authorization: `Bearer ${PORTAL_SECRET}` },

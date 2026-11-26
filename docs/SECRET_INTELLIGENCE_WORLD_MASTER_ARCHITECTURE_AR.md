@@ -1,8 +1,9 @@
 # المخطط المعماري والقيادي الشامل — عالم الذكاء السري (`JENAN SECRET INTELLIGENCE WORLD`)
 
-> **الإصدار المعماري:** `2.0.0-secret-world-command`  
+> **الإصدار المعماري:** `2.1.0-secret-world-production-and-evolution`  
 > **المستودع الحصري:** `Jenan21/-JENAN-INTELLIGENCE-WORLD`  
 > **الحالة الدستورية:** عزل تام عن بيانات العملاء (`Stateless / Zero-PII Payload`) + دقة عشرية `decimal.js@34` + صفر تلفيق.
+> **مرجع نقل المصنع والأكاديمية والتطوير:** انظر [`docs/ROBOT_PRODUCTION_ACADEMY_EVOLUTION_MIGRATION_AR.md`](ROBOT_PRODUCTION_ACADEMY_EVOLUTION_MIGRATION_AR.md).
 
 ---
 
@@ -35,11 +36,15 @@
 ## 3. الأقسام القيادية والتشغيلية الستة
 
 1. **المصنع (`src/factory/`):**
+   - `robot-production-engine.mjs`: محرك إنتاج الروبوتات الكامل المنقول من Cold Standby (إدارة المرشحين، الاستيراد/التصدير الجماعي، التزامن المتفائل، مصفوفة التغطية 9×4 = 36 مقعداً، فصل الهوية عن عقد التشغيل، توليد مرشحي فجوة الطلب، وخط أنابيب التوريد شراء/إيجار من 5 مراحل).
    - `world-robot-profiles.mjs`: ربط الروبوتات المتخصصة بالعوالم والأقسام عبر مخططات معتمدة داخل `CATALOG.robots` مع بقائها غير قابلة للتنفيذ التلقائي (`executableByDefault: false`).
    - `production-service.mjs`, `workforce-planning.mjs`, `genetic-runtime.mjs`, `pilot-trio.mjs`, `governance.mjs`.
-2. **الأكاديمية (`src/academy/`):**
-   - `taxonomy-catalog.mjs`: دمج المرجع المهني الكامل (**63 مجالاً مهنياً وأمنياً ومالياً وروبوتياً** + 20 قسماً للتسويق الإعلاني + تصنيف «روبوتات الظلام» `DARK` ومبادئ الدفاع العشرة للقراءة والتأهيل فقط).
-   - `classifications.mjs`, `curriculum.mjs`, `registry.mjs`, `queue.mjs`.
+2. **الأكاديمية والتطوير المستمر والمعرفة (`src/academy/`, `src/evolution/`, `src/knowledge/`):**
+   - `specialist-profiles-catalog.mjs`: كتالوج الـ **17 ملف روبوت تخصصي** + **17 بطاقة هوية دفاعية لروبوتات الظلام** + **20 فئة برمجية دفاعية** + **8 مراحل تأهيل** + دورة التطوير ذات الـ 10 خطوات.
+   - `evolution-and-operations-service.mjs`: الدفعات `Cohorts`، بنك أسئلة الاختبارات، المختبرات المعزولة، الجغرافيا وحداثتها، اللغات، قدرات الجينوم، إصدارات ومقترحات المناهج، واختيار الوكلاء المؤهلين.
+   - `robot-evolution-and-rd-engine.mjs`: `WorkflowEngine`، تقييم الأداء والتعليق التلقائي وإعادة التدريب بعد 3 إخفاقات حرجة، ترقية الخبرات المتحققة فقط إلى المعرفة، والتنفيذ المحوكم للمهام بالترقية الجيلية (`generation + 1`).
+   - `versioned-knowledge-and-intake.mjs`: المعرفة المرقّمة والفروقات السطرية والتراجع، المنح المقيدة بمهمة (حد أقصى 365 يوماً)، الاعتماد المزدوج للأكاديمية، واستيراد المراجع الآمن بحجب PII وSHA-256.
+   - `taxonomy-catalog.mjs`, `classifications.mjs`, `curriculum.mjs`, `registry.mjs`, `queue.mjs`.
 3. **مركز إسناد المهام والعمليات (`src/orchestration/task-assignment-service.mjs`):**
    - إسناد المهام إما لمخطط روبوت معتمد (`ROBOT`) أو لأحد الأحواض الخمسة (`ENGINE_POOL`).
    - دورة حياة إلزامية: `QUEUED → ASSIGNED → RUNNING → AUDITED → COMPLETED | FAILED | BLOCKED`.

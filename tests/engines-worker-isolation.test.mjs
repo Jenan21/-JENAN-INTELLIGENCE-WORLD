@@ -61,14 +61,14 @@ test('Isolated Engines Worker strictly blocks ALL Intelligence World sovereign r
       assert.equal(res.status, 404, `Expected 404 for sovereign path ${sovereignPath}`);
     }
 
-    // 3. Owner overview on isolated worker returns full 11-engine catalog & metrics
+    // 3. Owner overview on isolated worker returns full 28-engine catalog & metrics
     const ovRes = await fetch(`${base}/api/owner/engines/overview`, {
       headers: { authorization: `Bearer ${OWNER_BRIDGE_SECRET}` },
     });
     assert.equal(ovRes.status, 200);
     const ov = await ovRes.json();
     assert.equal(ov.isolatedFromIntelligenceVault, true);
-    assert.equal(ov.catalog.totalEngines, 11);
+    assert.equal(ov.catalog.totalEngines, 28);
 
     // 4. Software World executes PDF textToPdf and downloads with ?consume=1 (stateless wipe-on-download!)
     const swExec = await fetch(`${base}/api/engines/execute`, {

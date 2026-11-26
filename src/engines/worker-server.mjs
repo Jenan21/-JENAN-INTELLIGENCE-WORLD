@@ -40,6 +40,8 @@ import { createWorldImmunity, ensureWorldImmunitySchema } from '../security/worl
 import { createWorldGatewayAdmission } from '../security/gateway-admission.mjs';
 import { openImmunityStore } from '../security/immunity-store.mjs';
 import { EnvelopeError } from '../security/crypto-envelope.mjs';
+import { BUSINESS_ANALYSIS_CATALOG } from './business-analysis/index.mjs';
+import { SPATIAL_MAPS_CATALOG } from './spatial-maps/index.mjs';
 
 export const ENGINE_WORKER_PROFILES = Object.freeze({
   software: Object.freeze({
@@ -66,9 +68,25 @@ export const ENGINE_WORKER_PROFILES = Object.freeze({
     defaultMaxConcurrency: 8,
     engines: Object.freeze(['social', 'ads', 'web']),
   }),
+  'business-analysis': Object.freeze({
+    pool: 'business-analysis',
+    nameAr: 'بيئة محركات تحليلات وتشخيص عالم الأعمال المعزولة (7 تحليلية + 6 تشخيصية بـ decimal.js)',
+    nameEn: 'Isolated Business Analysis & Diagnostics Pool',
+    defaultPort: 4324,
+    defaultMaxConcurrency: 12,
+    engines: Object.freeze(Object.keys(BUSINESS_ANALYSIS_CATALOG)),
+  }),
+  'spatial-maps': Object.freeze({
+    pool: 'spatial-maps',
+    nameAr: 'بيئة محركات الخرائط والذكاء المكاني المعزولة (ملاءمة المواقع / المسارات / السياج / الطبقات)',
+    nameEn: 'Isolated Spatial Intelligence & Maps Pool',
+    defaultPort: 4325,
+    defaultMaxConcurrency: 10,
+    engines: Object.freeze(Object.keys(SPATIAL_MAPS_CATALOG)),
+  }),
   all: Object.freeze({
     pool: 'all',
-    nameAr: 'ورشة المحركات الشاملة (كافة المحركات الـ 11 — وضع موحد)',
+    nameAr: 'ورشة المحركات الشاملة (كافة المحركات الـ 28 عبر 5 أحواض — وضع موحد)',
     nameEn: 'Unified Isolated Engines Worker',
     defaultPort: 4319,
     defaultMaxConcurrency: 8,
@@ -195,6 +213,9 @@ function readJsonBody(req, maxBytes = MAX_ENGINE_HTTP_BODY_BYTES) {
 }
 
 function normalizeBridgeAliasPath(path) {
+  if (path.startsWith('/api/v1/engines/')) {
+    return '/api/bridge/engines/' + path.slice('/api/v1/engines/'.length);
+  }
   if (path.startsWith('/api/engines/')) {
     return '/api/bridge' + path.slice('/api'.length);
   }
@@ -513,7 +534,11 @@ export function createEnginesWorkerServer(options = {}) {
       }
 
       // Owner-authenticated Engines Department inspection & execution routes
-      if (path.startsWith('/api/owner/engines/') || path.startsWith('/api/bridge/owner/engines/')) {
+      if (
+        path.startsWith('/api/owner/engines/') ||
+        path.startsWith('/api/bridge/owner/engines/') ||
+        path.startsWith('/api/v1/owner/engines/')
+      ) {
         if (!ownerBridgeSecret) return send(res, 503, { error: 'Owner engines bridge not configured' });
         const auth = req.headers.authorization || '';
         const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
@@ -521,7 +546,9 @@ export function createEnginesWorkerServer(options = {}) {
 
         const subPath = path.startsWith('/api/bridge/owner/engines/')
           ? path.slice('/api/bridge/owner/engines'.length)
-          : path.slice('/api/owner/engines'.length);
+          : path.startsWith('/api/v1/owner/engines/')
+            ? path.slice('/api/v1/owner/engines'.length)
+            : path.slice('/api/owner/engines'.length);
 
         if (req.method === 'GET' && subPath === '/metrics') {
           if (url.searchParams.get('format') === 'json') {
@@ -604,8 +631,8 @@ export function createEnginesWorkerServer(options = {}) {
         return send(res, 404, { error: 'Route unavailable' });
       }
 
-      // World-authenticated operational engine routes (/api/engines/* or /api/bridge/engines/*)
-      if (path.startsWith('/api/engines/') || path.startsWith('/api/bridge/engines/')) {
+      // World-authenticated operational engine routes (/api/engines/*, /api/v1/engines/* or /api/bridge/engines/*)
+      if (path.startsWith('/api/engines/') || path.startsWith('/api/v1/engines/') || path.startsWith('/api/bridge/engines/')) {
         const auth = req.headers.authorization || '';
         const canonicalPath = normalizeBridgeAliasPath(path);
         let world;

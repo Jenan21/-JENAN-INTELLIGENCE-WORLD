@@ -141,9 +141,12 @@ test('HTTP /api/bridge/engines/* and /api/bridge/owner/engines/* enforce immunit
     assert.equal(ovRes.status, 200);
     const ov = await ovRes.json();
     assert.equal(ov.version, '0.6.0-central-engines');
-    assert.equal(ov.centralEngines.totalEngines, 11);
+    assert.equal(ov.centralEngines.totalEngines, 28);
     assert.ok(ov.components.some((c) => c.key === 'software_engines' && c.status === 'READY'));
     assert.ok(ov.components.some((c) => c.key === 'marketing_social_web_engines' && c.status === 'READY'));
+    assert.ok(ov.components.some((c) => c.key === 'business_analysis_engines' && c.status === 'READY'));
+    assert.ok(ov.components.some((c) => c.key === 'spatial_maps_engines' && c.status === 'READY'));
+    assert.ok(ov.components.some((c) => c.key === 'executive_high_command' && c.status === 'OPERATIONAL'));
 
     // 2. Software world executes Sheets create via HTTP bridge and downloads real XLSX binary
     const swExec = await fetch(`${base}/api/bridge/engines/execute`, {

@@ -1,8 +1,10 @@
 /**
  * Multi-Process OS Bulkhead Supervisor for JENAN CORE ENGINES.
  *
- * Launches each engine pool (`software:4321`, `design:4322`, `marketing:4323`)
- * in its OWN independent OS child process so an OOM or crash in one pool
+ * Launches all 5 independent engine pools:
+ *   `software:4321`, `design:4322`, `marketing:4323`,
+ *   `business-analysis:4324`, `spatial-maps:4325`
+ * in their OWN independent OS child processes so an OOM or crash in one pool
  * NEVER affects the other pools and automatically recovers with capped backoff.
  */
 import { spawn } from 'node:child_process';
@@ -13,6 +15,8 @@ const POOLS = [
   { pool: 'software', port: Number(process.env.JENAN_ENGINES_SOFTWARE_PORT ?? 4321) },
   { pool: 'design', port: Number(process.env.JENAN_ENGINES_DESIGN_PORT ?? 4322) },
   { pool: 'marketing', port: Number(process.env.JENAN_ENGINES_MARKETING_PORT ?? 4323) },
+  { pool: 'business-analysis', port: Number(process.env.JENAN_ENGINES_BUSINESS_ANALYSIS_PORT ?? 4324) },
+  { pool: 'spatial-maps', port: Number(process.env.JENAN_ENGINES_SPATIAL_MAPS_PORT ?? 4325) },
 ];
 
 const children = new Map();

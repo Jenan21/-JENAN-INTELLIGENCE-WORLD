@@ -23,10 +23,19 @@ const get = (db, sql, ...args) => db.prepare(sql).get(...args);
 const all = (db, sql, ...args) => db.prepare(sql).all(...args);
 const run = (db, sql, ...args) => db.prepare(sql).run(...args);
 const time = () => new Date().toISOString();
+let regSpSeq = 0;
 const transact = (db, fn) => {
-  db.exec('BEGIN IMMEDIATE');
-  try { const result = fn(); db.exec('COMMIT'); return result; }
-  catch (err) { db.exec('ROLLBACK'); throw err; }
+  const sp = `sp_acreg_${++regSpSeq}`;
+  db.exec(`SAVEPOINT ${sp}`);
+  try {
+    const result = fn();
+    db.exec(`RELEASE SAVEPOINT ${sp}`);
+    return result;
+  } catch (err) {
+    try { db.exec(`ROLLBACK TO SAVEPOINT ${sp}`); } catch {}
+    try { db.exec(`RELEASE SAVEPOINT ${sp}`); } catch {}
+    throw err;
+  }
 };
 function requireRole(actor, roles) {
   if (!actor || !roles.includes(actor.role) || !actor.id || typeof actor.id !== 'string')

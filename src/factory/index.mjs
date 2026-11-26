@@ -25,7 +25,23 @@ import { ensurePilotTrioSchema } from './pilot-trio.mjs';
 import { ensureOwnerPasswordSchema } from '../security/owner-password.mjs';
 import { ensureCreativeStudioSchema } from '../creative/studio-service.mjs';
 import { ensureAcademyClassificationSchema } from '../academy/classifications.mjs';
+import { getAcademyTaxonomySummary } from '../academy/taxonomy-catalog.mjs';
 import { ensureEngineGatewaySchema } from '../engines/engine-gateway.mjs';
+import { ensureTaskAssignmentSchema } from '../orchestration/task-assignment-service.mjs';
+import { ensureSalesDepartmentSchema } from '../sales/sales-department-service.mjs';
+import { ensureExecutiveCommandSchema } from '../executive/executive-command-service.mjs';
+import { WORLD_ROBOT_PROFILES } from './world-robot-profiles.mjs';
+import { ensureRobotProductionEngineSchema } from './robot-production-engine.mjs';
+import { validateSpecialistCatalogIntegrity } from '../academy/specialist-profiles-catalog.mjs';
+import { ensureAcademyOperationsSchema } from '../academy/evolution-and-operations-service.mjs';
+import { ensureVersionedKnowledgeSchema } from '../knowledge/versioned-knowledge-and-intake.mjs';
+import { ensureRobotEvolutionSchema } from '../evolution/robot-evolution-and-rd-engine.mjs';
+import { ensureRobotConstitutionSchema } from './robot-constitution-engine.mjs';
+import { ensureCustomGenomeSchema } from './custom-genome-composer.mjs';
+import { ensureEncyclopediaAndExperienceSchema } from '../knowledge/encyclopedia-and-experience-hub.mjs';
+import { ensureAcademySelfEvolutionSchema } from '../academy/academy-self-evolution-engine.mjs';
+import { ensureEncryptionCenterSchema } from '../security/encryption-center-service.mjs';
+import { ensureWorldFulfillmentSchema } from '../sales/world-fulfillment-pipeline.mjs';
 
 export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensureAcademySchema(db);
@@ -37,6 +53,16 @@ export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensureKnowledgeEvidenceLinksSchema(db);
   ensureFactorySchema(db);
   ensureFactoryBridgeIntakeSchema(db);
+  ensureRobotProductionEngineSchema(db);
+  ensureAcademyOperationsSchema(db);
+  ensureVersionedKnowledgeSchema(db);
+  ensureRobotEvolutionSchema(db);
+  ensureRobotConstitutionSchema(db);
+  ensureCustomGenomeSchema(db);
+  ensureEncyclopediaAndExperienceSchema(db);
+  ensureAcademySelfEvolutionSchema(db);
+  ensureEncryptionCenterSchema(db);
+  ensureWorldFulfillmentSchema(db);
   ensureModelRoutingSchema(db);
   ensureWorkforceTrainingSchema(db);
   ensureWorkforceDemandSchema(db);
@@ -52,6 +78,9 @@ export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensureOwnerPasswordSchema(db);
   ensureCreativeStudioSchema(db);
   ensureEngineGatewaySchema(db);
+  ensureTaskAssignmentSchema(db);
+  ensureSalesDepartmentSchema(db);
+  ensureExecutiveCommandSchema(db);
   return Object.freeze({ initialized: true, serverStarted: false, robotsActivated: 0,
     externalModelCalls: 0, automaticTasks: false });
 }
@@ -107,6 +136,36 @@ export function privateFactorySnapshot(db,{securityDb=db}={}) {
     scheduledSocialPosts: count('social_posts'),
     adCampaignDrafts: count('marketing_ad_campaigns'),
     landingPages: count('marketing_landing_pages'),
+    taskAssignments: count('task_assignments'),
+    salesPackages: count('sales_packages'),
+    salesCampaigns: count('sales_campaigns'),
+    salesOpportunities: count('sales_opportunities'),
+    executiveDirectives: count('executive_directives'),
+    academyTaxonomyDomains: getAcademyTaxonomySummary().totalDomains,
+    academySpecialistProfiles: validateSpecialistCatalogIntegrity().totalProfiles,
+    worldRobotProfiles: WORLD_ROBOT_PROFILES.length,
+    factoryRobots: count('factory_robots'),
+    factoryRuntimeAllocations: count('factory_runtime_allocations'),
+    factoryProcurementOrders: count('factory_procurement_orders'),
+    academyCohorts: count('academy_cohorts'),
+    robotAcademicExperiences: count('robot_academic_experiences'),
+    robotEvolutions: count('robot_evolutions'),
+    versionedKnowledgeEntries: count('versioned_knowledge_entries'),
+    knowledgeRobotGrants: count('knowledge_robot_grants'),
+    knowledgeReferenceImports: count('knowledge_reference_imports'),
+    activeRobotConstitutions: db.prepare("SELECT COUNT(*) AS n FROM robot_constitutions WHERE status='ACTIVE'").get().n,
+    customGeneDefinitions: db.prepare("SELECT COUNT(*) AS n FROM custom_gene_definitions WHERE status='ACTIVE'").get().n,
+    composedRobotGenomes: db.prepare("SELECT COUNT(*) AS n FROM composed_robot_genomes WHERE status='ACTIVE'").get().n,
+    encyclopediaDomains: db.prepare("SELECT COUNT(*) AS n FROM encyclopedia_domains WHERE status='ACTIVE'").get().n,
+    encyclopediaApprovedArticles: db.prepare("SELECT COUNT(*) AS n FROM encyclopedia_articles WHERE status='APPROVED'").get().n,
+    publishedExperienceBroadcasts: db.prepare("SELECT COUNT(*) AS n FROM robot_experience_broadcasts WHERE status='PUBLISHED'").get().n,
+    robotExperienceInheritances: count('robot_experience_inheritances'),
+    academyDynamicDomains: db.prepare("SELECT COUNT(*) AS n FROM academy_dynamic_domains WHERE status='ACTIVE'").get().n,
+    academyFactoryEnrollments: count('academy_factory_enrollments'),
+    cryptoRobotIdentities: db.prepare("SELECT COUNT(*) AS n FROM crypto_robot_identities WHERE status='ACTIVE'").get().n,
+    cryptoSignedAttestations: count('crypto_signed_attestations'),
+    worldFulfillmentOrders: count('world_fulfillment_orders'),
+    worldFulfillmentDeliveries: count('world_fulfillment_deliveries'),
     executableRobotsProducedByThisFactory: db.prepare("SELECT COUNT(*) AS n FROM pilot_trio_robots WHERE state IN ('CERTIFIED_READY','ACTIVE_PILOT')").get().n,
     automaticTasksStarted: 0,
     externalModelCalls: db.prepare("SELECT COUNT(*) AS n FROM pilot_trio_runs WHERE mode='LIVE_MODEL' AND status='COMPLETED'").get().n,

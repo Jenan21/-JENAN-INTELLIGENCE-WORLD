@@ -9,7 +9,20 @@ const one=(db,s,...a)=>db.prepare(s).get(...a);
 const many=(db,s,...a)=>db.prepare(s).all(...a);
 const doSql=(db,s,...a)=>db.prepare(s).run(...a);
 const time=()=>new Date().toISOString();
-const tx=(db,fn)=>{db.exec('BEGIN IMMEDIATE');try{const result=fn();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}};
+let curSpSeq = 0;
+const tx = (db, fn) => {
+  const sp = `sp_accur_${++curSpSeq}`;
+  db.exec(`SAVEPOINT ${sp}`);
+  try {
+    const result = fn();
+    db.exec(`RELEASE SAVEPOINT ${sp}`);
+    return result;
+  } catch (e) {
+    try { db.exec(`ROLLBACK TO SAVEPOINT ${sp}`); } catch {}
+    try { db.exec(`RELEASE SAVEPOINT ${sp}`); } catch {}
+    throw e;
+  }
+};
 const valid=(x,k,max=2000)=>{if(typeof x!=='string'||!x.trim()||x.trim().length>max)throw new DomainError('Invalid '+k);return x.trim();};
 function guard(actor,roles){if(!actor||!roles.includes(actor.role)||!actor.id)throw new DomainError('Academy authorization required',403);}
 function event(db,actor,action,id){doSql(db,'INSERT INTO academy_audit(id,actor_id,event,entity_id,metadata,at) VALUES(?,?,?,?,?,?)',randomUUID(),actor.id,action,id,'{}',time());}

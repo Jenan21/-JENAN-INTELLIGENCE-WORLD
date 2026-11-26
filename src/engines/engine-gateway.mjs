@@ -27,6 +27,7 @@ import { probeExternalPdfConverters, runPdfOperation } from './software/pdf-engi
 import { runSheetsOperation } from './software/sheets-engine.mjs';
 import { runDocsOperation } from './software/docs-engine.mjs';
 import { runFilesOperation } from './software/files-engine.mjs';
+import { runCleanHygieneOperation } from './software/clean-hygiene-engine.mjs';
 import {
   ensureBrandKitSchema,
   generateBrandLogoKit,
@@ -53,6 +54,14 @@ import {
   runAdsOperation,
   runWebOperation,
 } from './marketing/ads-and-web-engine.mjs';
+import {
+  BUSINESS_ANALYSIS_CATALOG,
+  executeBusinessAnalysisEngine,
+} from './business-analysis/index.mjs';
+import {
+  SPATIAL_MAPS_CATALOG,
+  executeSpatialMapsEngine,
+} from './spatial-maps/index.mjs';
 
 const DEFAULT_ENGINE_STORAGE_ROOT = fileURLToPath(new URL('../../data/world-engines', import.meta.url));
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -95,9 +104,23 @@ export const CENTRAL_ENGINE_CATALOG = Object.freeze({
   files: Object.freeze({
     key: 'files',
     pillar: 'SOFTWARE_WORLD',
-    nameAr: 'محرك الملفات والصور والأرشفة والباركود QR',
-    nameEn: 'Files, Zip Guard, Image & QR Engine',
-    operations: ['zipCreate', 'zipInspect', 'zipExtract', 'imageConvert', 'imageBatch', 'qrGenerate', 'textDiff'],
+    nameAr: 'محرك الملفات والصور والأرشفة والباركود QR وفحص السلامة',
+    nameEn: 'Files, Zip Guard, Image, QR, Integrity & Formatter Engine',
+    operations: [
+      'zipCreate', 'zipInspect', 'zipExtract', 'imageConvert', 'imageBatch',
+      'qrGenerate', 'textDiff', 'fileIntegrity', 'fileCompare', 'dataFormat',
+    ],
+  }),
+  clean: Object.freeze({
+    key: 'clean',
+    pillar: 'SOFTWARE_WORLD',
+    nameAr: 'محرك جنان برو تنظيف (جهات الاتصال بلا دمج خاطئ، رادار الخصوصية، ورقابة الأسرة)',
+    nameEn: 'Jenan PRO Clean — Zero-False-Merge Contacts, Privacy Radar & Family Guard Engine',
+    operations: [
+      'contactsAudit', 'contactsApply', 'privacyAuditApp',
+      'familyLockEvaluate', 'familySafeSearch', 'familyGeofenceEvaluate',
+      'familyUnknownContacts', 'platformCapabilities',
+    ],
   }),
   creative: Object.freeze({
     key: 'creative',
@@ -148,6 +171,30 @@ export const CENTRAL_ENGINE_CATALOG = Object.freeze({
     nameEn: 'Bilingual Landing Page & SEO Engine',
     operations: ['generateLandingPage', 'auditSeo'],
   }),
+  ...Object.fromEntries(
+    Object.values(BUSINESS_ANALYSIS_CATALOG).map((spec) => [
+      spec.key,
+      Object.freeze({
+        key: spec.key,
+        pillar: 'BUSINESS_ANALYSIS',
+        nameAr: spec.titleAr,
+        nameEn: spec.titleEn,
+        operations: [...spec.operations],
+      }),
+    ]),
+  ),
+  ...Object.fromEntries(
+    Object.values(SPATIAL_MAPS_CATALOG).map((spec) => [
+      spec.key,
+      Object.freeze({
+        key: spec.key,
+        pillar: 'SPATIAL_MAPS',
+        nameAr: spec.titleAr,
+        nameEn: spec.titleEn,
+        operations: [...spec.operations],
+      }),
+    ]),
+  ),
 });
 
 export const WORLD_ENGINE_POLICIES = Object.freeze({
@@ -157,7 +204,10 @@ export const WORLD_ENGINE_POLICIES = Object.freeze({
     maxPayloadBytes: MAX_ENGINE_HTTP_BODY_BYTES,
   }),
   software: Object.freeze({
-    allowedEngines: Object.freeze(['pdf', 'sheets', 'docs', 'files']),
+    allowedEngines: Object.freeze([
+      'pdf', 'sheets', 'docs', 'files', 'clean',
+      'creative', 'brand', 'brochure', 'documents',
+    ]),
     dailyQuota: 1000,
     maxPayloadBytes: MAX_ENGINE_HTTP_BODY_BYTES,
   }),
@@ -167,12 +217,31 @@ export const WORLD_ENGINE_POLICIES = Object.freeze({
     maxPayloadBytes: MAX_ENGINE_HTTP_BODY_BYTES,
   }),
   business: Object.freeze({
-    allowedEngines: Object.freeze(['pdf', 'sheets', 'docs', 'documents', 'brand', 'brochure']),
-    dailyQuota: 600,
+    allowedEngines: Object.freeze([
+      'pdf',
+      'sheets',
+      'docs',
+      'documents',
+      'brand',
+      'brochure',
+      ...Object.keys(BUSINESS_ANALYSIS_CATALOG),
+      ...Object.keys(SPATIAL_MAPS_CATALOG),
+    ]),
+    dailyQuota: 2000,
     maxPayloadBytes: 12 * 1024 * 1024,
   }),
   stores: Object.freeze({
-    allowedEngines: Object.freeze(['creative', 'brand', 'brochure', 'files', 'web']),
+    allowedEngines: Object.freeze([
+      'creative',
+      'brand',
+      'brochure',
+      'files',
+      'web',
+      'profit-leaks',
+      'selling-at-loss',
+      'site-suitability',
+      'geofence-catchment',
+    ]),
     dailyQuota: 600,
     maxPayloadBytes: 12 * 1024 * 1024,
   }),
@@ -187,8 +256,16 @@ export const WORLD_ENGINE_POLICIES = Object.freeze({
     maxPayloadBytes: 10 * 1024 * 1024,
   }),
   market: Object.freeze({
-    allowedEngines: Object.freeze(['creative', 'files']),
-    dailyQuota: 500,
+    allowedEngines: Object.freeze([
+      'creative',
+      'files',
+      'competitor-analysis',
+      'market-demand',
+      'opportunity-gap',
+      'site-suitability',
+      'map-layers',
+    ]),
+    dailyQuota: 800,
     maxPayloadBytes: 10 * 1024 * 1024,
   }),
   programs: Object.freeze({
@@ -381,6 +458,33 @@ function materializeEngineOutput(db, { jobId, world, engine, operation, raw, sto
     save('qr-code.svg', 'image/svg+xml', Buffer.from(raw.svg, 'utf8'));
     return { output: { sizePx: raw.sizePx, pngBytes: raw.pngBytes, svgBytes: raw.svgBytes }, artifacts };
   }
+  if (engine === 'files' && operation === 'zipExtract' && Array.isArray(raw.files)) {
+    const extracted = raw.files.map((item, idx) => {
+      const safeName = sanitizeFilenameBase(String(item.name || '').replace(/[/\\]+/g, '_'), `extracted-${idx + 1}.bin`);
+      const a = save(`${idx + 1}-${safeName}`, 'application/octet-stream', item.bytes);
+      return {
+        originalPath: item.name,
+        sizeBytes: item.sizeBytes,
+        sha256: item.sha256,
+        artifactId: a.artifactId,
+        fileName: a.fileName,
+        downloadPath: a.downloadPath,
+      };
+    });
+    return { output: { entryCount: extracted.length, files: extracted }, artifacts };
+  }
+
+  // Case 4b: Clean contactsApply emits downloadable cleaned VCF/CSV + Time-Machine Undo VCF artifacts
+  if (engine === 'clean' && operation === 'contactsApply' && typeof raw.vcardExport === 'string') {
+    save('cleaned-contacts.vcf', 'text/vcard; charset=utf-8', Buffer.from(raw.vcardExport, 'utf8'));
+    if (typeof raw.csvExport === 'string') {
+      save('cleaned-contacts.csv', 'text/csv; charset=utf-8', Buffer.from(raw.csvExport, 'utf8'));
+    }
+    if (typeof raw.backupSnapshot?.vcardBackup === 'string') {
+      save('undo-backup-contacts.vcf', 'text/vcard; charset=utf-8', Buffer.from(raw.backupSnapshot.vcardBackup, 'utf8'));
+    }
+    return { output: raw, artifacts };
+  }
 
   // Case 5: Brand logo kit { svgs, binaries }
   if (engine === 'brand' && operation === 'generate' && raw.binaries) {
@@ -489,8 +593,48 @@ export function getCentralEngineCatalog(db, { world = 'owner' } = {}) {
   };
 }
 
+const PILLAR_TO_POOL = Object.freeze({
+  SOFTWARE_WORLD: 'software',
+  DESIGN_BRAND_DOCS: 'design',
+  MARKETING_SOCIAL_WEB: 'marketing',
+  BUSINESS_ANALYSIS: 'business-analysis',
+  SPATIAL_MAPS: 'spatial-maps',
+});
+
+function assertExecutiveControlsOpen(db, { world, pillar }) {
+  try {
+    const hasKs = get(db, "SELECT name FROM sqlite_master WHERE type='table' AND name='executive_kill_switches'");
+    if (hasKs) {
+      const globalKs = get(db, "SELECT engaged, reason FROM executive_kill_switches WHERE scope_key='GLOBAL'");
+      if (globalKs?.engaged === 1) {
+        throw new DomainError(`Execution halted by Executive Global Kill-Switch: ${globalKs.reason || 'disabled'}`, 503);
+      }
+      const pool = PILLAR_TO_POOL[pillar];
+      if (pool) {
+        const poolKs = get(
+          db,
+          'SELECT engaged, reason FROM executive_kill_switches WHERE UPPER(scope_key)=?',
+          `POOL:${pool.toUpperCase()}`,
+        );
+        if (poolKs?.engaged === 1) {
+          throw new DomainError(`Pool '${pool}' halted by Executive Kill-Switch: ${poolKs.reason || 'disabled'}`, 503);
+        }
+      }
+    }
+    const hasOv = get(db, "SELECT name FROM sqlite_master WHERE type='table' AND name='executive_world_overrides'");
+    if (hasOv && world) {
+      const ov = get(db, 'SELECT engine_hold, reason FROM executive_world_overrides WHERE world=?', world);
+      if (ov?.engine_hold === 1) {
+        throw new DomainError(`World '${world}' engines held by Executive Command: ${ov.reason || 'hold'}`, 403);
+      }
+    }
+  } catch (err) {
+    if (err instanceof DomainError) throw err;
+  }
+}
+
 /**
- * Governed execution entry point for all 11 central engines.
+ * Governed execution entry point for all 28 central engines across 5 isolated pools.
  */
 export async function executeEngineJob(
   db,
@@ -506,6 +650,8 @@ export async function executeEngineJob(
   if (typeof operation !== 'string' || !catalogEntry.operations.includes(operation)) {
     throw new DomainError(`Unsupported operation '${operation}' for engine '${engine}'`, 400);
   }
+
+  assertExecutiveControlsOpen(db, { world, pillar: catalogEntry.pillar });
 
   const policy = getWorldPolicy(world);
   if (!policy.allowedEngines.includes(engine)) {
@@ -588,6 +734,9 @@ export async function executeEngineJob(
       case 'files':
         raw = await runFilesOperation(operation, scopedPayload);
         break;
+      case 'clean':
+        raw = await runCleanHygieneOperation(operation, scopedPayload);
+        break;
       case 'creative':
         if (operation === 'catalog') {
           raw = getCreativeStudioCatalog(db, { env });
@@ -640,7 +789,14 @@ export async function executeEngineJob(
         raw = await runWebOperation(db, operation, scopedPayload, effectiveActor);
         break;
       default:
-        throw new DomainError(`Unhandled engine: ${engine}`, 500);
+        if (BUSINESS_ANALYSIS_CATALOG[engine]) {
+          raw = executeBusinessAnalysisEngine(engine, operation, scopedPayload).output;
+        } else if (SPATIAL_MAPS_CATALOG[engine]) {
+          raw = executeSpatialMapsEngine(engine, operation, scopedPayload).output;
+        } else {
+          throw new DomainError(`Unhandled engine: ${engine}`, 500);
+        }
+        break;
     }
 
     const durationMs = Date.now() - started;

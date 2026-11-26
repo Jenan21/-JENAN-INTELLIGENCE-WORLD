@@ -164,8 +164,20 @@ const BUNDLED_FONT_DEFS = Object.freeze([
 ]);
 
 let initialized = false;
+let catalogScanned = false;
 let registeredCatalog = [];
 let catalogById = new Map();
+
+function hasAnyExistingFile(paths) {
+  for (const filePath of paths) {
+    try {
+      if (existsSync(filePath)) return true;
+    } catch {
+      // ignore unreadable fallback path
+    }
+  }
+  return false;
+}
 
 function registerFontFiles(alias, paths) {
   let count = 0;
@@ -181,17 +193,20 @@ function registerFontFiles(alias, paths) {
   return count;
 }
 
-export function initializeFontRegistry(forceReload = false) {
-  if (initialized && !forceReload) return registeredCatalog;
+function buildFontEntries({ registerNative = true } = {}) {
   const entries = [];
 
   for (const def of BUNDLED_FONT_DEFS) {
     const bundledPaths = def.files.map((f) => join(FONTS_ROOT, f));
-    let loaded = registerFontFiles(def.family, bundledPaths);
+    let availableCount = registerNative
+      ? registerFontFiles(def.family, bundledPaths)
+      : (hasAnyExistingFile(bundledPaths) ? 1 : 0);
     let source = 'bundled';
-    if (loaded === 0) {
-      loaded = registerFontFiles(def.family, def.systemFallback);
-      source = loaded > 0 ? 'system' : 'fallback';
+    if (availableCount === 0) {
+      availableCount = registerNative
+        ? registerFontFiles(def.family, def.systemFallback)
+        : (hasAnyExistingFile(def.systemFallback) ? 1 : 0);
+      source = availableCount > 0 ? 'system' : 'fallback';
     }
     entries.push(
       Object.freeze({
@@ -202,7 +217,7 @@ export function initializeFontRegistry(forceReload = false) {
         script: def.script,
         style: def.style,
         recommendedFor: Object.freeze([...def.recommendedFor]),
-        available: loaded > 0,
+        available: availableCount > 0,
         source,
       }),
     );
@@ -217,7 +232,8 @@ export function initializeFontRegistry(forceReload = false) {
       const stem = basename(file, extname(file)).replace(/[^a-zA-Z0-9_-]/g, '_');
       const id = `custom_${stem.toLowerCase()}`;
       const family = `JenanCustom_${stem}`;
-      const loaded = registerFontFiles(family, [join(CUSTOM_FONTS_DIR, file)]);
+      const fontPath = join(CUSTOM_FONTS_DIR, file);
+      const loaded = registerNative ? registerFontFiles(family, [fontPath]) : (existsSync(fontPath) ? 1 : 0);
       if (loaded > 0) {
         entries.push(
           Object.freeze({
@@ -236,14 +252,26 @@ export function initializeFontRegistry(forceReload = false) {
     }
   }
 
+  return entries;
+}
+
+export function initializeFontRegistry(forceReload = false) {
+  if (initialized && !forceReload) return registeredCatalog;
+  const entries = buildFontEntries({ registerNative: true });
   registeredCatalog = Object.freeze(entries);
   catalogById = new Map(entries.map((e) => [e.id, e]));
   initialized = true;
+  catalogScanned = true;
   return registeredCatalog;
 }
 
 export function listRegisteredFonts() {
-  return initializeFontRegistry();
+  if (initialized || catalogScanned) return registeredCatalog;
+  const entries = buildFontEntries({ registerNative: false });
+  registeredCatalog = Object.freeze(entries);
+  catalogById = new Map(entries.map((e) => [e.id, e]));
+  catalogScanned = true;
+  return registeredCatalog;
 }
 
 export function resolveFontFamily(fontId, { language = 'ar', role = 'headline' } = {}) {

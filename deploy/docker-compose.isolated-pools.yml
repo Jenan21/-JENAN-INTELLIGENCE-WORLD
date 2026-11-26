@@ -116,6 +116,78 @@ services:
     networks:
       - engines_marketing_net
 
+  engines-business-analysis:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.engines-worker
+    container_name: jenan-engines-business-analysis
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 96
+    mem_limit: 768m
+    cpus: "1.0"
+    tmpfs:
+      - /tmp/jenan-engine:rw,noexec,nosuid,size=128m
+    environment:
+      NODE_ENV: production
+      JENAN_ENGINE_POOL: business-analysis
+      JENAN_ENGINES_BIND_HOST: "127.0.0.1"
+      JENAN_ENGINES_PORT: "4324"
+      JENAN_ENGINES_MAX_CONCURRENCY: "12"
+      JENAN_ENGINES_JOB_TIMEOUT_MS: "30000"
+      JENAN_ENGINES_DB_PATH: /tmp/jenan-engine/business-analysis.sqlite
+      JENAN_ENGINES_STORAGE_ROOT: /tmp/jenan-engine/artifacts
+      JENAN_IMMUNITY_DB_PATH: /run/jenan-immunity/immunity.sqlite
+      JENAN_WORLD_IMMUNITY_ENFORCE: "1"
+      JENAN_INTELLIGENCE_OWNER_USER_ID: "${JENAN_INTELLIGENCE_OWNER_USER_ID}"
+      JENAN_ENGINES_OWNER_SECRET: "${JENAN_ENGINES_OWNER_SECRET}"
+      JENAN_WORLD_TOKENS_JSON: "${JENAN_WORLD_TOKENS_JSON}"
+      JENAN_WORLD_PERMISSIONS_JSON: "${JENAN_WORLD_PERMISSIONS_JSON}"
+    volumes:
+      - jenan_immunity_ro:/run/jenan-immunity:ro
+    networks:
+      - engines_business_analysis_net
+
+  engines-spatial-maps:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.engines-worker
+    container_name: jenan-engines-spatial-maps
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 96
+    mem_limit: 768m
+    cpus: "1.0"
+    tmpfs:
+      - /tmp/jenan-engine:rw,noexec,nosuid,size=128m
+    environment:
+      NODE_ENV: production
+      JENAN_ENGINE_POOL: spatial-maps
+      JENAN_ENGINES_BIND_HOST: "127.0.0.1"
+      JENAN_ENGINES_PORT: "4325"
+      JENAN_ENGINES_MAX_CONCURRENCY: "10"
+      JENAN_ENGINES_JOB_TIMEOUT_MS: "30000"
+      JENAN_ENGINES_DB_PATH: /tmp/jenan-engine/spatial-maps.sqlite
+      JENAN_ENGINES_STORAGE_ROOT: /tmp/jenan-engine/artifacts
+      JENAN_IMMUNITY_DB_PATH: /run/jenan-immunity/immunity.sqlite
+      JENAN_WORLD_IMMUNITY_ENFORCE: "1"
+      JENAN_INTELLIGENCE_OWNER_USER_ID: "${JENAN_INTELLIGENCE_OWNER_USER_ID}"
+      JENAN_ENGINES_OWNER_SECRET: "${JENAN_ENGINES_OWNER_SECRET}"
+      JENAN_WORLD_TOKENS_JSON: "${JENAN_WORLD_TOKENS_JSON}"
+      JENAN_WORLD_PERMISSIONS_JSON: "${JENAN_WORLD_PERMISSIONS_JSON}"
+    volumes:
+      - jenan_immunity_ro:/run/jenan-immunity:ro
+    networks:
+      - engines_spatial_maps_net
+
 volumes:
   jenan_immunity_ro:
     external: true
@@ -126,4 +198,8 @@ networks:
   engines_design_net:
     internal: true
   engines_marketing_net:
+    internal: true
+  engines_business_analysis_net:
+    internal: true
+  engines_spatial_maps_net:
     internal: true

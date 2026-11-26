@@ -18,8 +18,11 @@ export const BRIDGE_OPERATIONS=Object.freeze({
   'GET /api/bridge/engines/catalog':'engines:catalog',
   'POST /api/bridge/engines/execute':'engines:execute',
   'GET /api/bridge/engines/jobs':'engines:read',
+  'GET /api/v1/engines/catalog':'engines:catalog',
+  'POST /api/v1/engines/execute':'engines:execute',
+  'GET /api/v1/engines/jobs':'engines:read',
 });
-const ENGINE_ARTIFACT_ROUTE_RE=/^\/api\/bridge\/engines\/artifacts\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/i;
+const ENGINE_ARTIFACT_ROUTE_RE=/^\/api\/(?:bridge|v1)\/engines\/artifacts\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/i;
 const validWorld=/^[a-z][a-z0-9_-]{1,69}$/;
 const validOperation=/^[a-z][a-z0-9_-]*:[a-z][a-z0-9_-]*$/;
 function allowedEntry(entry){

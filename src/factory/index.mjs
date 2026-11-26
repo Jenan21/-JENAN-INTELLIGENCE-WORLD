@@ -25,7 +25,12 @@ import { ensurePilotTrioSchema } from './pilot-trio.mjs';
 import { ensureOwnerPasswordSchema } from '../security/owner-password.mjs';
 import { ensureCreativeStudioSchema } from '../creative/studio-service.mjs';
 import { ensureAcademyClassificationSchema } from '../academy/classifications.mjs';
+import { getAcademyTaxonomySummary } from '../academy/taxonomy-catalog.mjs';
 import { ensureEngineGatewaySchema } from '../engines/engine-gateway.mjs';
+import { ensureTaskAssignmentSchema } from '../orchestration/task-assignment-service.mjs';
+import { ensureSalesDepartmentSchema } from '../sales/sales-department-service.mjs';
+import { ensureExecutiveCommandSchema } from '../executive/executive-command-service.mjs';
+import { WORLD_ROBOT_PROFILES } from './world-robot-profiles.mjs';
 
 export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensureAcademySchema(db);
@@ -52,6 +57,9 @@ export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensureOwnerPasswordSchema(db);
   ensureCreativeStudioSchema(db);
   ensureEngineGatewaySchema(db);
+  ensureTaskAssignmentSchema(db);
+  ensureSalesDepartmentSchema(db);
+  ensureExecutiveCommandSchema(db);
   return Object.freeze({ initialized: true, serverStarted: false, robotsActivated: 0,
     externalModelCalls: 0, automaticTasks: false });
 }
@@ -107,6 +115,13 @@ export function privateFactorySnapshot(db,{securityDb=db}={}) {
     scheduledSocialPosts: count('social_posts'),
     adCampaignDrafts: count('marketing_ad_campaigns'),
     landingPages: count('marketing_landing_pages'),
+    taskAssignments: count('task_assignments'),
+    salesPackages: count('sales_packages'),
+    salesCampaigns: count('sales_campaigns'),
+    salesOpportunities: count('sales_opportunities'),
+    executiveDirectives: count('executive_directives'),
+    academyTaxonomyDomains: getAcademyTaxonomySummary().totalDomains,
+    worldRobotProfiles: WORLD_ROBOT_PROFILES.length,
     executableRobotsProducedByThisFactory: db.prepare("SELECT COUNT(*) AS n FROM pilot_trio_robots WHERE state IN ('CERTIFIED_READY','ACTIVE_PILOT')").get().n,
     automaticTasksStarted: 0,
     externalModelCalls: db.prepare("SELECT COUNT(*) AS n FROM pilot_trio_runs WHERE mode='LIVE_MODEL' AND status='COMPLETED'").get().n,

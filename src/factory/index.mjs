@@ -31,6 +31,11 @@ import { ensureTaskAssignmentSchema } from '../orchestration/task-assignment-ser
 import { ensureSalesDepartmentSchema } from '../sales/sales-department-service.mjs';
 import { ensureExecutiveCommandSchema } from '../executive/executive-command-service.mjs';
 import { WORLD_ROBOT_PROFILES } from './world-robot-profiles.mjs';
+import { ensureRobotProductionEngineSchema } from './robot-production-engine.mjs';
+import { validateSpecialistCatalogIntegrity } from '../academy/specialist-profiles-catalog.mjs';
+import { ensureAcademyOperationsSchema } from '../academy/evolution-and-operations-service.mjs';
+import { ensureVersionedKnowledgeSchema } from '../knowledge/versioned-knowledge-and-intake.mjs';
+import { ensureRobotEvolutionSchema } from '../evolution/robot-evolution-and-rd-engine.mjs';
 
 export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensureAcademySchema(db);
@@ -42,6 +47,10 @@ export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensureKnowledgeEvidenceLinksSchema(db);
   ensureFactorySchema(db);
   ensureFactoryBridgeIntakeSchema(db);
+  ensureRobotProductionEngineSchema(db);
+  ensureAcademyOperationsSchema(db);
+  ensureVersionedKnowledgeSchema(db);
+  ensureRobotEvolutionSchema(db);
   ensureModelRoutingSchema(db);
   ensureWorkforceTrainingSchema(db);
   ensureWorkforceDemandSchema(db);
@@ -121,7 +130,17 @@ export function privateFactorySnapshot(db,{securityDb=db}={}) {
     salesOpportunities: count('sales_opportunities'),
     executiveDirectives: count('executive_directives'),
     academyTaxonomyDomains: getAcademyTaxonomySummary().totalDomains,
+    academySpecialistProfiles: validateSpecialistCatalogIntegrity().totalProfiles,
     worldRobotProfiles: WORLD_ROBOT_PROFILES.length,
+    factoryRobots: count('factory_robots'),
+    factoryRuntimeAllocations: count('factory_runtime_allocations'),
+    factoryProcurementOrders: count('factory_procurement_orders'),
+    academyCohorts: count('academy_cohorts'),
+    robotAcademicExperiences: count('robot_academic_experiences'),
+    robotEvolutions: count('robot_evolutions'),
+    versionedKnowledgeEntries: count('versioned_knowledge_entries'),
+    knowledgeRobotGrants: count('knowledge_robot_grants'),
+    knowledgeReferenceImports: count('knowledge_reference_imports'),
     executableRobotsProducedByThisFactory: db.prepare("SELECT COUNT(*) AS n FROM pilot_trio_robots WHERE state IN ('CERTIFIED_READY','ACTIVE_PILOT')").get().n,
     automaticTasksStarted: 0,
     externalModelCalls: db.prepare("SELECT COUNT(*) AS n FROM pilot_trio_runs WHERE mode='LIVE_MODEL' AND status='COMPLETED'").get().n,

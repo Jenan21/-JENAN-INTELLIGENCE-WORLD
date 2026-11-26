@@ -25,7 +25,10 @@ test('Central Engine Gateway enforces strict per-world allowlists, idempotency, 
     initializePrivateFactoryStore(db);
 
     const swCatalog = getCentralEngineCatalog(db, { world: 'software' });
-    assert.deepEqual(swCatalog.engines.map((e) => e.key).sort(), ['docs', 'files', 'pdf', 'sheets']);
+    assert.deepEqual(
+      swCatalog.engines.map((e) => e.key).sort(),
+      ['brand', 'brochure', 'clean', 'creative', 'docs', 'documents', 'files', 'pdf', 'sheets'],
+    );
 
     const mktCatalog = getCentralEngineCatalog(db, { world: 'marketing' });
     assert.ok(mktCatalog.engines.some((e) => e.key === 'social'));
@@ -141,7 +144,7 @@ test('HTTP /api/bridge/engines/* and /api/bridge/owner/engines/* enforce immunit
     assert.equal(ovRes.status, 200);
     const ov = await ovRes.json();
     assert.equal(ov.version, '0.6.0-central-engines');
-    assert.equal(ov.centralEngines.totalEngines, 28);
+    assert.equal(ov.centralEngines.totalEngines, 29);
     assert.ok(ov.components.some((c) => c.key === 'software_engines' && c.status === 'READY'));
     assert.ok(ov.components.some((c) => c.key === 'marketing_social_web_engines' && c.status === 'READY'));
     assert.ok(ov.components.some((c) => c.key === 'business_analysis_engines' && c.status === 'READY'));

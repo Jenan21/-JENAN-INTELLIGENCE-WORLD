@@ -46,11 +46,11 @@ import { SPATIAL_MAPS_CATALOG } from './spatial-maps/index.mjs';
 export const ENGINE_WORKER_PROFILES = Object.freeze({
   software: Object.freeze({
     pool: 'software',
-    nameAr: 'بيئة محركات عالم البرمجيات المعزولة (PDF / Excel / Word / Files)',
+    nameAr: 'بيئة محركات عالم البرمجيات المعزولة (PDF / Excel / Word / Files / Clean)',
     nameEn: 'Isolated Software Engines Pool',
     defaultPort: 4321,
     defaultMaxConcurrency: 6,
-    engines: Object.freeze(['pdf', 'sheets', 'docs', 'files']),
+    engines: Object.freeze(['pdf', 'sheets', 'docs', 'files', 'clean']),
   }),
   design: Object.freeze({
     pool: 'design',
@@ -86,7 +86,7 @@ export const ENGINE_WORKER_PROFILES = Object.freeze({
   }),
   all: Object.freeze({
     pool: 'all',
-    nameAr: 'ورشة المحركات الشاملة (كافة المحركات الـ 28 عبر 5 أحواض — وضع موحد)',
+    nameAr: 'ورشة المحركات الشاملة (كافة المحركات الـ 29 عبر 5 أحواض — وضع موحد)',
     nameEn: 'Unified Isolated Engines Worker',
     defaultPort: 4319,
     defaultMaxConcurrency: 8,

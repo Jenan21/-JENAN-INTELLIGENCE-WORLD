@@ -1,12 +1,12 @@
 /**
  * Five-Pool Concurrent Bulkhead Isolation Verification:
- *   Pool 1: software (4 engines)
+ *   Pool 1: software (5 engines)
  *   Pool 2: design (4 engines)
  *   Pool 3: marketing (3 engines)
  *   Pool 4: business-analysis (13 deterministic analytical + diagnostic engines)
  *   Pool 5: spatial-maps (4 spatial intelligence & routing engines)
  *
- * Proves complete isolation across all 5 independent workers (28 total engines):
+ * Proves complete isolation across all 5 independent workers (29 total engines):
  * shutting down software, design, and marketing leaves business-analysis and spatial-maps
  * 100% healthy and responsive with zero sovereign Vault route leakage (404).
  */
@@ -20,7 +20,7 @@ import { createEnginesWorkerServer } from '../src/engines/worker-server.mjs';
 const OWNER_BRIDGE_SECRET = 'e'.repeat(64);
 const BIZ_TOKEN = 'b'.repeat(64);
 
-test('All 5 isolated Bulkhead Engine Pools operate independently with 28 total engines and survive partial outage', async () => {
+test('All 5 isolated Bulkhead Engine Pools operate independently with 29 total engines and survive partial outage', async () => {
   const roots = ['software', 'design', 'marketing', 'business-analysis', 'spatial-maps'].map((p) =>
     mkdtempSync(join(tmpdir(), `jenan-5pool-${p}-`)),
   );
@@ -49,7 +49,7 @@ test('All 5 isolated Bulkhead Engine Pools operate independently with 28 total e
     assert.equal(healths[3].mountedEngines.length, 13);
     assert.equal(healths[4].mountedEngines.length, 4);
     const totalMounted = healths.reduce((sum, h) => sum + h.mountedEngines.length, 0);
-    assert.equal(totalMounted, 28);
+    assert.equal(totalMounted, 29);
 
     // Cross-pool rejection check: sending spatial 'site-suitability' to business-analysis pool -> 403!
     const cross = await fetch(`${urls[3]}/api/v1/engines/execute`, {

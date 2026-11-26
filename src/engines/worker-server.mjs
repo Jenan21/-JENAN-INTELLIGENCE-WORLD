@@ -37,6 +37,7 @@ import {
   readEngineArtifact,
 } from './engine-gateway.mjs';
 import { createWorldImmunity, ensureWorldImmunitySchema } from '../security/world-immunity.mjs';
+import { createControlAuthority } from '../security/control-authority.mjs';
 import { createWorldGatewayAdmission } from '../security/gateway-admission.mjs';
 import { openImmunityStore } from '../security/immunity-store.mjs';
 import { EnvelopeError } from '../security/crypto-envelope.mjs';
@@ -423,8 +424,24 @@ export function createEnginesWorkerServer(options = {}) {
         ? openImmunityStore(separatePath, { production })
         : db;
     ensureWorldImmunitySchema(securityDb);
+    const ownerUserId = expectedOwnerUserId || 'owner';
+    const authorityConfig =
+      options.securityAuthorityConfig ??
+      (production
+        ? {
+            ownerUserId,
+            monitorId: process.env.JENAN_IMMUNITY_MONITOR_ID,
+            reviewerId: process.env.JENAN_IMMUNITY_REVIEWER_ID,
+            ownerSecret: process.env.JENAN_IMMUNITY_OWNER_CONTROL_SECRET,
+            monitorSecret: process.env.JENAN_IMMUNITY_MONITOR_CONTROL_SECRET,
+            reviewerSecret: process.env.JENAN_IMMUNITY_REVIEWER_CONTROL_SECRET,
+          }
+        : null);
+    const authority = authorityConfig ? createControlAuthority(authorityConfig) : null;
     const immunity = createWorldImmunity(securityDb, {
-      ownerUserId: expectedOwnerUserId || 'owner',
+      ownerUserId,
+      authority,
+      requireVerifiedActors: production,
     });
     let configuredPermissions;
     try {
@@ -440,7 +457,11 @@ export function createEnginesWorkerServer(options = {}) {
     });
     for (const [world, token] of worlds) {
       if (!securityDb.prepare('SELECT world FROM immunity_worlds WHERE world=?').get(world)) {
-        immunity.enrollWorld(world, token, { id: expectedOwnerUserId || 'owner', role: 'SUPER_ADMIN' });
+        immunity.enrollWorld(world, token, {
+          id: ownerUserId,
+          role: 'SUPER_ADMIN',
+          ...(authorityConfig ? { proof: authorityConfig.ownerSecret } : {}),
+        });
       }
     }
   }

@@ -68,7 +68,7 @@ test('Isolated Engines Worker strictly blocks ALL Intelligence World sovereign r
     assert.equal(ovRes.status, 200);
     const ov = await ovRes.json();
     assert.equal(ov.isolatedFromIntelligenceVault, true);
-    assert.equal(ov.catalog.totalEngines, 11);
+    assert.equal(ov.catalog.totalEngines, 12);
 
     // 4. Software World executes PDF textToPdf and downloads with ?consume=1 (stateless wipe-on-download!)
     const swExec = await fetch(`${base}/api/engines/execute`, {
@@ -204,7 +204,7 @@ test('Bulkhead Per-Engine-Type Isolation: killing Software pool NEVER interrupts
     const swHealth = await (await fetch(`${swUrl}/healthz`)).json();
     const desHealth = await (await fetch(`${desUrl}/healthz`)).json();
     const mktHealth = await (await fetch(`${mktUrl}/healthz`)).json();
-    assert.deepEqual(swHealth.mountedEngines, ['pdf', 'sheets', 'docs', 'files']);
+    assert.deepEqual(swHealth.mountedEngines, ['pdf', 'sheets', 'docs', 'files', 'clean']);
     assert.deepEqual(desHealth.mountedEngines, ['creative', 'brand', 'brochure', 'documents']);
     assert.deepEqual(mktHealth.mountedEngines, ['social', 'ads', 'web']);
 

@@ -8,6 +8,7 @@
  * - textDiff (deterministic line diff)
  */
 import { createHash } from 'node:crypto';
+import path from 'node:path';
 import JSZip from 'jszip';
 import sharp from 'sharp';
 import QRCode from 'qrcode';
@@ -15,7 +16,10 @@ import { DomainError } from '../../core.mjs';
 import { assertSafeRelativePath, assertSafeZipArchive } from '../zip-guard.mjs';
 
 const ALLOWED_IMAGE_FORMATS = new Set(['png', 'jpeg', 'webp', 'avif', 'tiff']);
+const RLO_SPOOF_RE = /[\u202A-\u202E\u2066-\u2069]/;
+const EXECUTABLE_EXTS = new Set(['.exe', '.bat', '.cmd', '.ps1', '.vbs', '.msi', '.scr', '.com', '.apk', '.sh']);
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
+const sha512 = (buf) => createHash('sha512').update(buf).digest('hex');
 
 function toBuffer(input) {
   if (Buffer.isBuffer(input)) return input;
@@ -209,6 +213,234 @@ export function diffText(leftText, rightText) {
   return { added, removed, unchanged, identical: added === 0 && removed === 0, changes };
 }
 
+/**
+ * Inspects file cryptographic integrity (SHA-256 / SHA-512) and binary Magic-Bytes
+ * to detect disguised executables (MZ/ELF/script), double extensions, and Unicode RLO spoofing.
+ */
+export function inspectFileIntegrity({ declaredName, dataBase64, headBase64, bytes }) {
+  if (typeof declaredName !== 'string' || !declaredName.trim()) {
+    throw new DomainError('declaredName is required for fileIntegrity', 400);
+  }
+  const hasFullPayload = bytes !== undefined || (typeof dataBase64 === 'string' && dataBase64.length > 0);
+  const fullBuf = hasFullPayload ? toBuffer(bytes ?? dataBase64) : null;
+  const headBuf = fullBuf ? fullBuf.subarray(0, 16) : (typeof headBase64 === 'string' && headBase64.length > 0 ? toBuffer(headBase64) : Buffer.alloc(0));
+
+  const hasRlo = RLO_SPOOF_RE.test(declaredName);
+  const cleanName = declaredName.replace(RLO_SPOOF_RE, '');
+  const declaredExtension = path.extname(cleanName).toLowerCase();
+
+  let detectedRealType = 'unknown';
+  if (headBuf.length >= 2 && headBuf[0] === 0x4d && headBuf[1] === 0x5a) {
+    detectedRealType = 'windows-executable';
+  } else if (headBuf.length >= 4 && headBuf[0] === 0x7f && headBuf[1] === 0x45 && headBuf[2] === 0x4c && headBuf[3] === 0x46) {
+    detectedRealType = 'elf-binary';
+  } else if (headBuf.length >= 4 && headBuf[0] === 0x25 && headBuf[1] === 0x50 && headBuf[2] === 0x44 && headBuf[3] === 0x46) {
+    detectedRealType = 'pdf';
+  } else if (headBuf.length >= 4 && headBuf[0] === 0x89 && headBuf[1] === 0x50 && headBuf[2] === 0x4e && headBuf[3] === 0x47) {
+    detectedRealType = 'png';
+  } else if (headBuf.length >= 3 && headBuf[0] === 0xff && headBuf[1] === 0xd8 && headBuf[2] === 0xff) {
+    detectedRealType = 'jpeg';
+  } else if (headBuf.length >= 12 && headBuf.subarray(0, 4).toString('ascii') === 'RIFF' && headBuf.subarray(8, 12).toString('ascii') === 'WEBP') {
+    detectedRealType = 'webp';
+  } else if (headBuf.length >= 2 && headBuf[0] === 0x50 && headBuf[1] === 0x4b) {
+    detectedRealType = 'zip';
+  } else if (headBuf.length >= 2 && headBuf[0] === 0x23 && headBuf[1] === 0x21) {
+    detectedRealType = 'script';
+  }
+
+  const isBinaryExecutable =
+    detectedRealType === 'windows-executable' || detectedRealType === 'elf-binary' || detectedRealType === 'script';
+  const claimsDocumentOrImage = ['.pdf', '.png', '.jpg', '.jpeg', '.webp', '.docx', '.xlsx', '.txt'].includes(declaredExtension);
+  const doubleExtDanger = /\.(pdf|jpg|png|docx|xlsx)\.(exe|bat|cmd|scr|vbs|ps1)$/i.test(cleanName);
+  const isSpoofedOrDangerous =
+    hasRlo || doubleExtDanger || (isBinaryExecutable && claimsDocumentOrImage) || EXECUTABLE_EXTS.has(declaredExtension);
+
+  const verdictAr = hasRlo
+    ? 'خطر شديد: اسم الملف يحتوي على رمز عكس اتجاه مخفي (RLO) لإخفاء امتداده التنفيذي الحقيقي!'
+    : isBinaryExecutable && claimsDocumentOrImage
+      ? `خطر انتحال صيغة: الملف يدّعي أنه (${declaredExtension}) لكن محتواه الحقيقي ملف تنفيذي (${detectedRealType})!`
+      : doubleExtDanger
+        ? 'خطر امتداد مزدوج خادع — يُنصح بعدم فتح الملف.'
+        : isSpoofedOrDangerous
+          ? 'ملف تنفيذي — تأكد من موثوقية المصدر قبل التشغيل.'
+          : 'صيغة الملف متطابقة مع محتواه الثنائي دون مؤشرات انتحال.';
+
+  const verdictEn = isSpoofedOrDangerous
+    ? `Suspicious or executable file detected (real=${detectedRealType}, ext=${declaredExtension}, rlo=${hasRlo}).`
+    : `File signature matches safely (real=${detectedRealType}).`;
+
+  return {
+    declaredName,
+    declaredExtension,
+    detectedRealType,
+    hasRightToLeftOverrideAttack: hasRlo,
+    isSpoofedOrDangerous,
+    verdictAr,
+    verdictEn,
+    byteSize: fullBuf ? fullBuf.length : null,
+    sha256: fullBuf ? sha256(fullBuf) : null,
+    sha512: fullBuf ? sha512(fullBuf) : null,
+  };
+}
+
+export function compareFiles({ leftBase64, rightBase64, leftBytes, rightBytes, leftName = 'left', rightName = 'right' }) {
+  const leftBuf = toBuffer(leftBytes ?? leftBase64);
+  const rightBuf = toBuffer(rightBytes ?? rightBase64);
+  const leftSha256 = sha256(leftBuf);
+  const rightSha256 = sha256(rightBuf);
+  const leftSha512 = sha512(leftBuf);
+  const rightSha512 = sha512(rightBuf);
+  return {
+    leftName,
+    rightName,
+    leftBytes: leftBuf.length,
+    rightBytes: rightBuf.length,
+    leftSha256,
+    rightSha256,
+    leftSha512,
+    rightSha512,
+    identical: leftSha256 === rightSha256 && leftSha512 === rightSha512,
+  };
+}
+
+function escapeCsvCell(value) {
+  const str = value === null || value === undefined ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+  return /[",\r\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+}
+
+function parseCsvRows(csvText) {
+  const text = String(csvText ?? '').replace(/^\uFEFF/, '');
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          cell += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+      continue;
+    }
+    if (ch === '"') inQuotes = true;
+    else if (ch === ',') {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\r') {
+      if (text[i + 1] === '\n') i += 1;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else if (ch === '\n') {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows.filter((r) => !(r.length === 1 && r[0] === ''));
+}
+
+export function formatData({
+  mode = 'jsonPretty',
+  text = '',
+  spaces = 2,
+  utf8Bom = true,
+  trim = true,
+  removeEmpty = true,
+  deduplicate = true,
+  sortOrder = 'none',
+}) {
+  const raw = String(text ?? '');
+  if (mode === 'jsonPretty') {
+    try {
+      const parsed = JSON.parse(raw);
+      return { mode, output: JSON.stringify(parsed, null, Math.max(0, Math.min(8, Number(spaces) || 2))) };
+    } catch (err) {
+      throw new DomainError(`Invalid JSON: ${err.message}`, 400);
+    }
+  }
+  if (mode === 'jsonMinify') {
+    try {
+      return { mode, output: JSON.stringify(JSON.parse(raw)) };
+    } catch (err) {
+      throw new DomainError(`Invalid JSON: ${err.message}`, 400);
+    }
+  }
+  if (mode === 'jsonToCsv') {
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (err) {
+      throw new DomainError(`Invalid JSON: ${err.message}`, 400);
+    }
+    const rows = Array.isArray(parsed) ? parsed : [parsed];
+    if (!rows.length) throw new DomainError('JSON array is empty', 400);
+    const headersSet = new Set();
+    for (const r of rows) {
+      if (r && typeof r === 'object' && !Array.isArray(r)) {
+        for (const k of Object.keys(r)) headersSet.add(k);
+      }
+    }
+    const headers = Array.from(headersSet);
+    if (!headers.length) throw new DomainError('Provide a JSON array of objects to convert to CSV', 400);
+    const lines = [headers.map(escapeCsvCell).join(',')];
+    for (const r of rows) {
+      const obj = r && typeof r === 'object' ? r : {};
+      lines.push(headers.map((h) => escapeCsvCell(obj[h])).join(','));
+    }
+    const body = lines.join('\r\n');
+    return { mode, rowCount: rows.length, headers, output: utf8Bom !== false ? `\uFEFF${body}` : body };
+  }
+  if (mode === 'csvToJson') {
+    const rows = parseCsvRows(raw);
+    if (rows.length < 2) throw new DomainError('CSV must include a header row and at least one data row', 400);
+    const headers = rows[0].map((h, i) => h.trim() || `column_${i + 1}`);
+    const objects = rows.slice(1).map((r) => {
+      const obj = {};
+      for (let i = 0; i < headers.length; i += 1) obj[headers[i]] = r[i] ?? '';
+      return obj;
+    });
+    return { mode, rowCount: objects.length, output: JSON.stringify(objects, null, 2) };
+  }
+  if (mode === 'cleanLines') {
+    const lines = raw.split(/\r?\n/);
+    const seen = new Set();
+    const kept = [];
+    let duplicatesRemoved = 0;
+    for (const original of lines) {
+      const line = trim !== false ? original.trim() : original;
+      if (removeEmpty !== false && !line) continue;
+      if (deduplicate !== false) {
+        if (seen.has(line)) {
+          duplicatesRemoved += 1;
+          continue;
+        }
+        seen.add(line);
+      }
+      kept.push(line);
+    }
+    if (sortOrder === 'asc') kept.sort((a, b) => a.localeCompare(b));
+    else if (sortOrder === 'desc') kept.sort((a, b) => b.localeCompare(a));
+    return { mode, output: kept.join('\n'), inputLines: lines.length, outputLines: kept.length, duplicatesRemoved };
+  }
+  throw new DomainError(`Unsupported dataFormat mode: ${mode}`, 400);
+}
+
 export async function runFilesOperation(operation, payload = {}) {
   switch (operation) {
     case 'zipCreate':
@@ -233,6 +465,12 @@ export async function runFilesOperation(operation, payload = {}) {
       return generateQrAsset(payload);
     case 'textDiff':
       return diffText(payload.left, payload.right);
+    case 'fileIntegrity':
+      return inspectFileIntegrity(payload);
+    case 'fileCompare':
+      return compareFiles(payload);
+    case 'dataFormat':
+      return formatData(payload);
     default:
       throw new DomainError(`Unsupported Files operation: ${operation}`, 400);
   }

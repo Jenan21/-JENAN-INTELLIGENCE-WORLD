@@ -27,6 +27,7 @@ import { probeExternalPdfConverters, runPdfOperation } from './software/pdf-engi
 import { runSheetsOperation } from './software/sheets-engine.mjs';
 import { runDocsOperation } from './software/docs-engine.mjs';
 import { runFilesOperation } from './software/files-engine.mjs';
+import { runCleanHygieneOperation } from './software/clean-hygiene-engine.mjs';
 import {
   ensureBrandKitSchema,
   generateBrandLogoKit,
@@ -95,9 +96,23 @@ export const CENTRAL_ENGINE_CATALOG = Object.freeze({
   files: Object.freeze({
     key: 'files',
     pillar: 'SOFTWARE_WORLD',
-    nameAr: 'محرك الملفات والصور والأرشفة والباركود QR',
-    nameEn: 'Files, Zip Guard, Image & QR Engine',
-    operations: ['zipCreate', 'zipInspect', 'zipExtract', 'imageConvert', 'imageBatch', 'qrGenerate', 'textDiff'],
+    nameAr: 'محرك الملفات والصور والأرشفة والباركود QR وفحص السلامة',
+    nameEn: 'Files, Zip Guard, Image, QR, Integrity & Formatter Engine',
+    operations: [
+      'zipCreate', 'zipInspect', 'zipExtract', 'imageConvert', 'imageBatch',
+      'qrGenerate', 'textDiff', 'fileIntegrity', 'fileCompare', 'dataFormat',
+    ],
+  }),
+  clean: Object.freeze({
+    key: 'clean',
+    pillar: 'SOFTWARE_WORLD',
+    nameAr: 'محرك جنان برو تنظيف (جهات الاتصال بلا دمج خاطئ، رادار الخصوصية، ورقابة الأسرة)',
+    nameEn: 'Jenan PRO Clean — Zero-False-Merge Contacts, Privacy Radar & Family Guard Engine',
+    operations: [
+      'contactsAudit', 'contactsApply', 'privacyAuditApp',
+      'familyLockEvaluate', 'familySafeSearch', 'familyGeofenceEvaluate',
+      'familyUnknownContacts', 'platformCapabilities',
+    ],
   }),
   creative: Object.freeze({
     key: 'creative',
@@ -157,7 +172,10 @@ export const WORLD_ENGINE_POLICIES = Object.freeze({
     maxPayloadBytes: MAX_ENGINE_HTTP_BODY_BYTES,
   }),
   software: Object.freeze({
-    allowedEngines: Object.freeze(['pdf', 'sheets', 'docs', 'files']),
+    allowedEngines: Object.freeze([
+      'pdf', 'sheets', 'docs', 'files', 'clean',
+      'creative', 'brand', 'brochure', 'documents',
+    ]),
     dailyQuota: 1000,
     maxPayloadBytes: MAX_ENGINE_HTTP_BODY_BYTES,
   }),
@@ -382,6 +400,18 @@ function materializeEngineOutput(db, { jobId, world, engine, operation, raw, sto
     return { output: { sizePx: raw.sizePx, pngBytes: raw.pngBytes, svgBytes: raw.svgBytes }, artifacts };
   }
 
+  // Case 4b: Clean contactsApply emits downloadable cleaned VCF/CSV + Time-Machine Undo VCF artifacts
+  if (engine === 'clean' && operation === 'contactsApply' && typeof raw.vcardExport === 'string') {
+    save('cleaned-contacts.vcf', 'text/vcard; charset=utf-8', Buffer.from(raw.vcardExport, 'utf8'));
+    if (typeof raw.csvExport === 'string') {
+      save('cleaned-contacts.csv', 'text/csv; charset=utf-8', Buffer.from(raw.csvExport, 'utf8'));
+    }
+    if (typeof raw.backupSnapshot?.vcardBackup === 'string') {
+      save('undo-backup-contacts.vcf', 'text/vcard; charset=utf-8', Buffer.from(raw.backupSnapshot.vcardBackup, 'utf8'));
+    }
+    return { output: raw, artifacts };
+  }
+
   // Case 5: Brand logo kit { svgs, binaries }
   if (engine === 'brand' && operation === 'generate' && raw.binaries) {
     save('logo-primary.svg', 'image/svg+xml', Buffer.from(raw.svgs.primary, 'utf8'));
@@ -587,6 +617,9 @@ export async function executeEngineJob(
         break;
       case 'files':
         raw = await runFilesOperation(operation, scopedPayload);
+        break;
+      case 'clean':
+        raw = await runCleanHygieneOperation(operation, scopedPayload);
         break;
       case 'creative':
         if (operation === 'catalog') {

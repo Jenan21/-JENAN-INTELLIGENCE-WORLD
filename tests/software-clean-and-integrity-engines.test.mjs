@@ -126,6 +126,40 @@ test('Isolated Software Pool serves stateless Clean (Zero-False-Merge Contacts, 
 
     const safeSearch = await runCleanHygieneOperation('familySafeSearch', { queryOrUrl: 'https://bet365.com' });
     assert.equal(safeSearch.decision, 'blocked');
+
+    // 3. files:zipCreate -> files:zipExtract materializes extracted files cleanly as downloadable artifacts
+    const zipCreateRes = await fetch(`${base}/api/engines/execute`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${SW_TOKEN}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        engine: 'files',
+        operation: 'zipCreate',
+        payload: { files: [{ name: 'docs/hello.txt', text: 'Jenan Software World ZIP' }] },
+      }),
+    });
+    assert.equal(zipCreateRes.status, 201);
+    const zipCreated = await zipCreateRes.json();
+    const zipArt = zipCreated.artifacts[0];
+    const zipBytesRes = await fetch(`${base}/api/engines/artifacts/${zipArt.artifactId}/${zipArt.fileName}`, {
+      headers: { authorization: `Bearer ${SW_TOKEN}` },
+    });
+    const zipB64 = Buffer.from(await zipBytesRes.arrayBuffer()).toString('base64');
+
+    const zipExtractRes = await fetch(`${base}/api/engines/execute`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${SW_TOKEN}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ engine: 'files', operation: 'zipExtract', payload: { zip: zipB64 } }),
+    });
+    assert.equal(zipExtractRes.status, 201);
+    const extracted = await zipExtractRes.json();
+    assert.equal(extracted.output.entryCount, 1);
+    assert.equal(extracted.artifacts.length, 1);
+    const exArt = extracted.artifacts[0];
+    const exDl = await fetch(`${base}/api/engines/artifacts/${exArt.artifactId}/${exArt.fileName}?consume=1`, {
+      headers: { authorization: `Bearer ${SW_TOKEN}` },
+    });
+    assert.equal(exDl.status, 200);
+    assert.equal(await exDl.text(), 'Jenan Software World ZIP');
   } finally {
     await new Promise((r) => server.close(r));
     db.close();

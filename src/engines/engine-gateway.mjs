@@ -399,6 +399,21 @@ function materializeEngineOutput(db, { jobId, world, engine, operation, raw, sto
     save('qr-code.svg', 'image/svg+xml', Buffer.from(raw.svg, 'utf8'));
     return { output: { sizePx: raw.sizePx, pngBytes: raw.pngBytes, svgBytes: raw.svgBytes }, artifacts };
   }
+  if (engine === 'files' && operation === 'zipExtract' && Array.isArray(raw.files)) {
+    const extracted = raw.files.map((item, idx) => {
+      const safeName = sanitizeFilenameBase(String(item.name || '').replace(/[/\\]+/g, '_'), `extracted-${idx + 1}.bin`);
+      const a = save(`${idx + 1}-${safeName}`, 'application/octet-stream', item.bytes);
+      return {
+        originalPath: item.name,
+        sizeBytes: item.sizeBytes,
+        sha256: item.sha256,
+        artifactId: a.artifactId,
+        fileName: a.fileName,
+        downloadPath: a.downloadPath,
+      };
+    });
+    return { output: { entryCount: extracted.length, files: extracted }, artifacts };
+  }
 
   // Case 4b: Clean contactsApply emits downloadable cleaned VCF/CSV + Time-Machine Undo VCF artifacts
   if (engine === 'clean' && operation === 'contactsApply' && typeof raw.vcardExport === 'string') {

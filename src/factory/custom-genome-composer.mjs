@@ -25,6 +25,14 @@ import { ensureRobotConstitutionSchema, issueRobotConstitution } from './robot-c
 const CATALOG_GENE_MAP = new Map(CATALOG.genes.map((g) => [g.id, g]));
 const CATALOG_BLUEPRINT_MAP = new Map(CATALOG.robots.map((r) => [r.id, r]));
 
+export const DARK_FORGE_INTERNAL_TOKEN = Symbol('jenan.dark_forge.internal');
+
+const DARK_GENE_CATEGORIES = new Set(['dark-sense', 'dark-mind', 'dark-guard']);
+const DARK_GENE_ID_PREFIXES = ['custom.dark-sense.', 'custom.dark-mind.', 'custom.dark-guard.'];
+const DARK_GUARD_PREFIX = 'custom.dark-guard.';
+const DARK_FORGE_ONLY_MESSAGE =
+  'Dark-Robot genes must be composed, infused, or upgraded exclusively via the Sovereign Dark-Genome Forge with mandatory containment';
+
 const VALID_GENE_KINDS = new Set([
   'COGNITIVE_TRAIT',
   'DOMAIN_CAPABILITY',
@@ -152,7 +160,7 @@ function writeGenomeAudit(db, actorId, action, entityId, metadata = {}) {
 /**
  * Registers any new custom gene, trait, or capability dynamically — no hardcoded catalog ceiling.
  */
-export function registerCustomGene(db, input, actor) {
+export function registerCustomGene(db, input, actor, { darkForgeToken = null } = {}) {
   ensureCustomGenomeSchema(db);
   requireOwner(actor);
   assertSovereignSanitizedPayload(input, { context: 'factory.registerCustomGene' });
@@ -166,6 +174,12 @@ export function registerCustomGene(db, input, actor) {
   if (!VALID_GENE_KINDS.has(kind)) {
     throw new DomainError(`Invalid custom gene kind: ${kind}`, 400);
   }
+  if (
+    (DARK_GENE_CATEGORIES.has(category) || isDarkGeneIdentifier(code) || isDarkGeneIdentifier(input?.code)) &&
+    darkForgeToken !== DARK_FORGE_INTERNAL_TOKEN
+  ) {
+    throw new DomainError(DARK_FORGE_ONLY_MESSAGE, 403);
+  }
   const parameters =
     input?.parameters && typeof input.parameters === 'object' && !Array.isArray(input.parameters)
       ? input.parameters
@@ -174,6 +188,12 @@ export function registerCustomGene(db, input, actor) {
   return transact(db, () => {
     const existing = get(db, 'SELECT * FROM custom_gene_definitions WHERE code=?', code);
     if (existing) {
+      const existingIsDark =
+        DARK_GENE_CATEGORIES.has(String(existing.category || '').trim().toLowerCase()) ||
+        isDarkGeneIdentifier(existing.id);
+      if (existingIsDark && darkForgeToken !== DARK_FORGE_INTERNAL_TOKEN) {
+        throw new DomainError(DARK_FORGE_ONLY_MESSAGE, 403);
+      }
       if (input?.upsert !== true) {
         throw new DomainError(`Custom gene with code '${code}' already exists`, 409);
       }
@@ -342,11 +362,75 @@ function decodeGenomeRow(row, env = process.env) {
   });
 }
 
+function isDarkGeneIdentifier(val) {
+  if (typeof val !== 'string') return false;
+  const s = val.trim().toLowerCase();
+  return DARK_GENE_ID_PREFIXES.some((prefix) => s.startsWith(prefix));
+}
+
+function isDarkGuardIdentifier(val) {
+  if (typeof val !== 'string') return false;
+  return val.trim().toLowerCase().startsWith(DARK_GUARD_PREFIX);
+}
+
+function isDarkGeneRecord(db, idOrCode) {
+  if (isDarkGeneIdentifier(idOrCode)) return true;
+  if (typeof idOrCode !== 'string' || !idOrCode.trim()) return false;
+  const clean = idOrCode.trim();
+  const row = get(
+    db,
+    `SELECT id, category FROM custom_gene_definitions WHERE id=? OR code=?`,
+    clean,
+    clean,
+  );
+  if (!row) return false;
+  return DARK_GENE_CATEGORIES.has(String(row.category || '').trim().toLowerCase()) || isDarkGeneIdentifier(row.id);
+}
+
+function isDarkGuardRecord(db, idOrCode) {
+  if (isDarkGuardIdentifier(idOrCode)) return true;
+  if (typeof idOrCode !== 'string' || !idOrCode.trim()) return false;
+  const clean = idOrCode.trim();
+  const row = get(
+    db,
+    `SELECT id, category FROM custom_gene_definitions WHERE id=? OR code=?`,
+    clean,
+    clean,
+  );
+  if (!row) return false;
+  return String(row.category || '').trim().toLowerCase() === 'dark-guard' || isDarkGuardIdentifier(row.id);
+}
+
+function genomeHasDarkGene(db, genome) {
+  if (!genome) return false;
+  return (Array.isArray(genome.customGeneIds) ? genome.customGeneIds : []).some((gid) => isDarkGeneRecord(db, gid));
+}
+
+function inputTouchesDarkGene(db, { customGeneIds = [], inlineCustomGenes = [] } = {}) {
+  for (const cid of Array.isArray(customGeneIds) ? customGeneIds : []) {
+    if (isDarkGeneRecord(db, cid)) return true;
+  }
+  for (const g of Array.isArray(inlineCustomGenes) ? inlineCustomGenes : []) {
+    const cat = String(g?.category || '').trim().toLowerCase();
+    if (DARK_GENE_CATEGORIES.has(cat)) return true;
+    if (isDarkGeneIdentifier(g?.code) || isDarkGeneIdentifier(g?.id)) return true;
+    const derivedCode = slugifyCode(g?.code || g?.nameEn || g?.nameAr, 'gene');
+    if (
+      isDarkGeneRecord(db, g?.code) ||
+      isDarkGeneRecord(db, g?.id) ||
+      isDarkGeneRecord(db, derivedCode)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Composes an unrestricted, custom genome for any robot from catalog genes (across ANY blueprints),
  * dynamic custom genes, inline genes, arbitrary traits, and full specifications.
  */
-export function composeRobotGenome(db, input, actor, { env = process.env } = {}) {
+export function composeRobotGenome(db, input, actor, { env = process.env, darkForgeToken = null } = {}) {
   ensureCustomGenomeSchema(db);
   requireOwner(actor);
   assertSovereignSanitizedPayload(input, { context: 'factory.composeRobotGenome' });
@@ -355,6 +439,16 @@ export function composeRobotGenome(db, input, actor, { env = process.env } = {})
   const baseBlueprintId = input?.baseBlueprintId ? cleanText(input.baseBlueprintId, 'baseBlueprintId', 140) : null;
   if (baseBlueprintId && !CATALOG_BLUEPRINT_MAP.has(baseBlueprintId)) {
     throw new DomainError(`Unknown baseBlueprintId in CATALOG: ${baseBlueprintId} (omit baseBlueprintId for 100% custom robot)`, 404);
+  }
+
+  const existingActive = getRobotGenome(db, robotId, { env });
+  const touchesDark =
+    inputTouchesDarkGene(db, {
+      customGeneIds: input?.customGeneIds,
+      inlineCustomGenes: input?.inlineCustomGenes,
+    }) || genomeHasDarkGene(db, existingActive);
+  if (touchesDark && darkForgeToken !== DARK_FORGE_INTERNAL_TOKEN) {
+    throw new DomainError(DARK_FORGE_ONLY_MESSAGE, 403);
   }
 
   return transact(db, () => {
@@ -387,7 +481,7 @@ export function composeRobotGenome(db, input, actor, { env = process.env } = {})
       customSet.add(found.id);
     }
     for (const inlineGene of Array.isArray(input?.inlineCustomGenes) ? input.inlineCustomGenes : []) {
-      const registered = registerCustomGene(db, { ...inlineGene, upsert: true }, actor);
+      const registered = registerCustomGene(db, { ...inlineGene, upsert: true }, actor, { darkForgeToken });
       customSet.add(registered.id);
     }
 
@@ -500,7 +594,7 @@ export function composeRobotGenome(db, input, actor, { env = process.env } = {})
 /**
  * Cross-breeds / synthesizes a hybrid genome from 2 or more parent genomes + optional overrides.
  */
-export function composeHybridGenome(db, input, actor, { env = process.env } = {}) {
+export function composeHybridGenome(db, input, actor, { env = process.env, darkForgeToken = null } = {}) {
   ensureCustomGenomeSchema(db);
   requireOwner(actor);
   const parentIds = Array.isArray(input?.parentGenomeIds) ? [...new Set(input.parentGenomeIds)] : [];
@@ -512,6 +606,16 @@ export function composeHybridGenome(db, input, actor, { env = process.env } = {}
     if (!row) throw new DomainError(`Parent genome not found: ${pid}`, 404);
     return decodeGenomeRow(row, env);
   });
+
+  const touchesDark =
+    parents.some((p) => genomeHasDarkGene(db, p)) ||
+    inputTouchesDarkGene(db, {
+      customGeneIds: input?.extraCustomGeneIds,
+      inlineCustomGenes: input?.inlineCustomGenes,
+    });
+  if (touchesDark && darkForgeToken !== DARK_FORGE_INTERNAL_TOKEN) {
+    throw new DomainError(DARK_FORGE_ONLY_MESSAGE, 403);
+  }
 
   const mergedCatalog = new Set(input?.extraCatalogGeneIds ?? []);
   const mergedCustom = new Set(input?.extraCustomGeneIds ?? []);
@@ -550,20 +654,38 @@ export function composeHybridGenome(db, input, actor, { env = process.env } = {}
       rationale: input?.rationale || `Hybrid genome synthesized from ${parentIds.length} parent genomes`,
     },
     actor,
-    { env },
+    { env, darkForgeToken },
   );
 }
 
 /**
  * Upgrades an active robot's genome in-place to `generation + 1` (adding/removing genes or traits).
  */
-export function upgradeRobotGenome(db, input, actor, { env = process.env } = {}) {
+export function upgradeRobotGenome(db, input, actor, { env = process.env, darkForgeToken = null } = {}) {
   ensureCustomGenomeSchema(db);
   requireOwner(actor);
   const current = getRobotGenome(db, input?.robotId, { env });
   if (!current) throw new DomainError('No active composed genome found for robot', 404);
 
-  const removeSet = new Set(Array.isArray(input?.removeGeneIds) ? input.removeGeneIds : []);
+  const removeList = Array.isArray(input?.removeGeneIds) ? input.removeGeneIds : [];
+  const currentHasDark = genomeHasDarkGene(db, current);
+  const addingDark = inputTouchesDarkGene(db, {
+    customGeneIds: input?.addCustomGeneIds,
+    inlineCustomGenes: input?.inlineCustomGenes,
+  });
+  const removingDarkGuard = removeList.some((gid) => isDarkGuardRecord(db, gid));
+
+  if (currentHasDark && removingDarkGuard) {
+    throw new DomainError(
+      'Mandatory Dark containment guard genes cannot be removed from a Dark-Genome robot',
+      403,
+    );
+  }
+  if ((currentHasDark || addingDark) && darkForgeToken !== DARK_FORGE_INTERNAL_TOKEN) {
+    throw new DomainError(DARK_FORGE_ONLY_MESSAGE, 403);
+  }
+
+  const removeSet = new Set(removeList);
   const catalogGeneIds = [
     ...new Set([
       ...current.catalogGeneIds.filter((g) => !removeSet.has(g)),
@@ -599,7 +721,7 @@ export function upgradeRobotGenome(db, input, actor, { env = process.env } = {})
       rationale: input?.rationale || `Generational upgrade to generation ${current.generation + 1}`,
     },
     actor,
-    { env },
+    { env, darkForgeToken },
   );
 }
 
@@ -610,12 +732,29 @@ export function upgradeRobotGenome(db, input, actor, { env = process.env } = {})
  *   3. Binds its individualized Dynamic Constitution at production time (RESTRICTED / DEPARTMENT_SCOPED / CAPPED_AUTONOMY / UNBOUNDED_SOVEREIGN / CUSTOM).
  *   4. Leaves robot in non-executable `REVIEW` state awaiting Academy study & explicit Owner launch.
  */
-export function manufactureCustomRobot(db, input, actor, { env = process.env } = {}) {
+export function manufactureCustomRobot(db, input, actor, { env = process.env, darkForgeToken = null } = {}) {
   ensureRobotProductionEngineSchema(db);
   ensureCustomGenomeSchema(db);
   ensureRobotConstitutionSchema(db);
   requireOwner(actor);
   assertSovereignSanitizedPayload(input, { context: 'factory.manufactureCustomRobot' });
+
+  const touchesDark = inputTouchesDarkGene(db, {
+    customGeneIds: input?.customGeneIds,
+    inlineCustomGenes: input?.inlineCustomGenes,
+  });
+  if (touchesDark && darkForgeToken !== DARK_FORGE_INTERNAL_TOKEN) {
+    throw new DomainError(DARK_FORGE_ONLY_MESSAGE, 403);
+  }
+  if (
+    touchesDark &&
+    String(input?.constitution?.policyTier || '').trim().toUpperCase() === 'UNBOUNDED_SOVEREIGN'
+  ) {
+    throw new DomainError(
+      'UNBOUNDED_SOVEREIGN policy tier is strictly forbidden for robots carrying Dark-Robot genes',
+      403,
+    );
+  }
 
   const name = cleanText(input?.name, 'name', 160);
   const world = cleanText(input?.world || 'intelligence', 'world', 70).toLowerCase();
@@ -679,7 +818,7 @@ export function manufactureCustomRobot(db, input, actor, { env = process.env } =
         rationale: input?.rationale || 'Initial custom robot production genome',
       },
       actor,
-      { env },
+      { env, darkForgeToken },
     );
 
     const constSpec = input?.constitution ?? {};

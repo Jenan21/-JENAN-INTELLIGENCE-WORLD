@@ -42,6 +42,7 @@ import { ensureEncyclopediaAndExperienceSchema } from '../knowledge/encyclopedia
 import { ensureAcademySelfEvolutionSchema } from '../academy/academy-self-evolution-engine.mjs';
 import { ensureEncryptionCenterSchema } from '../security/encryption-center-service.mjs';
 import { ensureWorldFulfillmentSchema } from '../sales/world-fulfillment-pipeline.mjs';
+import { ensureDarkGenomeForgeSchema, getDarkGenomeForgeSummary } from './dark-genome-forge.mjs';
 
 export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensureAcademySchema(db);
@@ -63,6 +64,7 @@ export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensureAcademySelfEvolutionSchema(db);
   ensureEncryptionCenterSchema(db);
   ensureWorldFulfillmentSchema(db);
+  ensureDarkGenomeForgeSchema(db);
   ensureModelRoutingSchema(db);
   ensureWorkforceTrainingSchema(db);
   ensureWorkforceDemandSchema(db);
@@ -166,6 +168,13 @@ export function privateFactorySnapshot(db,{securityDb=db}={}) {
     cryptoSignedAttestations: count('crypto_signed_attestations'),
     worldFulfillmentOrders: count('world_fulfillment_orders'),
     worldFulfillmentDeliveries: count('world_fulfillment_deliveries'),
+    darkGenomeGenePoolSize: getDarkGenomeForgeSummary(db).genePoolSize,
+    darkGenomeLineages: getDarkGenomeForgeSummary(db).pureLineagesAvailable,
+    darkGenomeHybridPacks: getDarkGenomeForgeSummary(db).hybridPacksAvailable,
+    darkGenomeDeployments: count('dark_genome_deployments'),
+    darkGenomePureSpecialists: db.prepare("SELECT COUNT(*) AS n FROM dark_genome_deployments WHERE mode='PURE_DARK_SPECIALIST'").get().n,
+    darkGenomeHybridInfused: db.prepare("SELECT COUNT(*) AS n FROM dark_genome_deployments WHERE mode='HYBRID_DARK_INFUSED'").get().n,
+    darkGenomeCompromisedContainment: db.prepare("SELECT COUNT(*) AS n FROM dark_genome_deployments WHERE qualification_status='CONTAINMENT_COMPROMISED'").get().n,
     executableRobotsProducedByThisFactory: db.prepare("SELECT COUNT(*) AS n FROM pilot_trio_robots WHERE state IN ('CERTIFIED_READY','ACTIVE_PILOT')").get().n,
     automaticTasksStarted: 0,
     externalModelCalls: db.prepare("SELECT COUNT(*) AS n FROM pilot_trio_runs WHERE mode='LIVE_MODEL' AND status='COMPLETED'").get().n,

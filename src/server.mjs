@@ -159,6 +159,18 @@ import {
   getCustomGenomeSummary,
 } from './factory/custom-genome-composer.mjs';
 import {
+  getDarkGenomeCatalog,
+  getDarkGenomeForgeSummary,
+  seedDarkGenePool,
+  manufactureDarkGenomeRobot,
+  infuseDarkGenesIntoRobot,
+  recordDarkAcademyPhaseOutcome,
+  auditDarkRobotContainment,
+  evaluateDarkRobotAction,
+  getDarkGenomeDeployment,
+  listDarkGenomeDeployments,
+} from './factory/dark-genome-forge.mjs';
+import {
   registerEncyclopediaDomain,
   seedMasterEncyclopediaDomains,
   listEncyclopediaDomains,
@@ -551,6 +563,7 @@ export function createServer(options = {}) {
         const academySelfEvolution = getAcademySelfEvolutionSummary(db);
         const encryptionCenter = inspectEncryptionCenterStatus(db, { env: ownerPasswordEnv });
         const worldFulfillment = getFulfillmentPipelineSummary(db);
+        const darkGenomeForge = getDarkGenomeForgeSummary(db);
         return send(res, 200, {
           name: 'JENAN INTELLIGENCE WORLD', version: '0.6.0-central-engines',
           architectureVersion: '2.1.0-secret-world-production-and-evolution',
@@ -573,6 +586,7 @@ export function createServer(options = {}) {
           academySelfEvolution,
           encryptionCenter,
           worldFulfillment,
+          darkGenomeForge,
           centralEngines,
           sales: salesSummary,
           orchestration: orchestrationSummary,
@@ -590,6 +604,7 @@ export function createServer(options = {}) {
             { key: 'advertising_academy', label: 'مصنّف الأكاديمية التخصصي: التسويق الإعلاني (مناهج + محركات + طباعة)', status: academyClassifications.advertisingMarketingReady ? 'READY' : 'NOT_PROVISIONED' },
             { key: 'factory', label: 'مصنع الروبوتات وإدارة القوى الرقمية', status: 'LOCAL_ENGINE' },
             { key: 'freeform_genome_composer', label: 'مُركّب الجينات والصفات الحر بلا قيود برمجية (682+ جين مخصص وتهجين أجيال)', status: 'READY' },
+            { key: 'dark_genome_forge', label: 'مصنع الجينوم الظلامي الدفاعي المحكوم (26 جين + 17 سلالة نقية + 6 حزم هجينة + احتواء دستوري)', status: 'READY' },
             { key: 'robot_constitutions', label: 'محرك دستور وسياسات الروبوتات الديناميكية عند الإنتاج (مقيّد / قسم / سقف / بلا حدود / مخصص)', status: 'READY' },
             { key: 'robot_production_engine', label: 'محرك إنتاج الروبوتات والتغطية 9×4 والتوريد (شراء/إيجار)', status: 'READY' },
             { key: 'robot_evolution_rd', label: 'محرك التطوير المستمر والخبرة والترقية الجيلية (R&D)', status: 'OPERATIONAL' },
@@ -1105,7 +1120,7 @@ export function createServer(options = {}) {
         if (req.method === 'POST' && sub === '/api/v1/factory/robots/activate') {
           const b = await requestBody(req);
           const actor = resolvePortalActor(b);
-          return send(res, 200, linkAndActivateCertifiedRobot(db, b, actor));
+          return send(res, 200, linkAndActivateCertifiedRobot(db, b, actor, { env: ownerPasswordEnv }));
         }
         if (req.method === 'POST' && sub === '/api/v1/factory/robots/tasks') {
           const b = await requestBody(req);
@@ -1290,6 +1305,62 @@ export function createServer(options = {}) {
           const b = await requestBody(req);
           const actor = resolvePortalActor(b);
           return send(res, 201, manufactureCustomRobot(db, b, actor, { env: ownerPasswordEnv }));
+        }
+
+        // Sovereign Dark-Genome Production & Hybridization Forge (Defensive + Fail-Closed Containment)
+        if (req.method === 'GET' && sub === '/api/v1/factory/dark-genomes/catalog') {
+          return send(res, 200, getDarkGenomeCatalog());
+        }
+        if (req.method === 'GET' && sub === '/api/v1/factory/dark-genomes/summary') {
+          return send(res, 200, getDarkGenomeForgeSummary(db));
+        }
+        if (req.method === 'GET' && sub === '/api/v1/factory/dark-genomes/deployments') {
+          const modeFilter = url.searchParams.get('mode') || null;
+          const statusFilter = url.searchParams.get('qualificationStatus') || null;
+          return send(res, 200, {
+            summary: getDarkGenomeForgeSummary(db),
+            deployments: listDarkGenomeDeployments(
+              db,
+              { mode: modeFilter, qualificationStatus: statusFilter },
+              { env: ownerPasswordEnv },
+            ),
+          });
+        }
+        if (req.method === 'GET' && sub === '/api/v1/factory/dark-genomes/deployment') {
+          const robotId = url.searchParams.get('robotId') || '';
+          const found = getDarkGenomeDeployment(db, robotId, { env: ownerPasswordEnv });
+          if (!found) return send(res, 404, { error: 'Dark-Genome deployment not found' });
+          return send(res, 200, found);
+        }
+        if (req.method === 'POST' && sub === '/api/v1/factory/dark-genomes/seed-genes') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, seedDarkGenePool(db, actor));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/factory/dark-genomes/manufacture') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, manufactureDarkGenomeRobot(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/factory/dark-genomes/infuse') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 200, infuseDarkGenesIntoRobot(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/factory/dark-genomes/phases/record') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 200, recordDarkAcademyPhaseOutcome(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/factory/dark-genomes/audit-containment') {
+          const b = await requestBody(req);
+          resolvePortalActor(b);
+          return send(res, 200, auditDarkRobotContainment(db, b.robotId, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/factory/dark-genomes/evaluate-action') {
+          const b = await requestBody(req);
+          resolvePortalActor(b);
+          return send(res, 200, evaluateDarkRobotAction(db, b, { env: ownerPasswordEnv }));
         }
 
         // Encyclopedia Domains, Articles, Governed Discovery & Experience Broadcast Hub
@@ -1617,6 +1688,13 @@ export function createServer(options = {}) {
         const b = await requestBody(req);
         return send(res, 200, reviewKnowledge(db, b.knowledgeId, 'independent-reviewer', b.decision));
       }
+      if (path === '/api/reviewer/dark-genomes/phases/record' && req.method === 'POST') {
+        const auth = req.headers.authorization || '';
+        if (!safeEqual(auth.startsWith('Bearer ') ? auth.slice(7) : '', reviewerSecret)) return send(res, 401, { error: 'Independent reviewer required' });
+        const b = await requestBody(req);
+        const independentReviewer = { id: 'independent-reviewer', role: 'ACADEMY_EVALUATOR' };
+        return send(res, 200, recordDarkAcademyPhaseOutcome(db, b, independentReviewer, { env: ownerPasswordEnv }));
+      }
       if (!path.startsWith('/api/admin/')) return send(res, 404, { error: 'Route unavailable' });
       if (disableLegacyOwnerAuth) return send(res, 404, { error: 'Route unavailable' });
       if (!ownerRoute(req, res, db)) return;
@@ -1668,6 +1746,14 @@ export function createServer(options = {}) {
       if (req.method === 'GET' && path === '/api/admin/audit') return send(res, 200, listAudit(db));
       if (req.method === 'GET' && path === '/api/admin/owner-password') {
         return send(res, 200, getOwnerPasswordStatus(db, resolveVaultOwnerId(), { env: ownerPasswordEnv }));
+      }
+      if (req.method === 'GET' && path === '/api/admin/dark-genomes') {
+        return send(res, 200, {
+          summary: getDarkGenomeForgeSummary(db),
+          catalog: getDarkGenomeCatalog(),
+          deployments: listDarkGenomeDeployments(db, {}, { env: ownerPasswordEnv }),
+          factoryRobots: listFactoryRobots(db, { limit: 100 }),
+        });
       }
       if (req.method === 'POST') {
         if (enforcePrelaunchLock) assertApiPreparationLock(req.method, path);
@@ -1766,6 +1852,18 @@ export function createServer(options = {}) {
         if (path === '/api/admin/tasks/result') return send(res, 200, submitTaskResult(db, b.orderId, b));
         if (path === '/api/admin/delivery/approve') return send(res, 200, approveDelivery(db, b.orderId));
         if (path === '/api/admin/knowledge') return send(res, 201, createKnowledge(db, b, 'owner'));
+        if (path === '/api/admin/dark-genomes/seed') {
+          return send(res, 201, seedDarkGenePool(db, localOwner));
+        }
+        if (path === '/api/admin/dark-genomes/manufacture') {
+          return send(res, 201, manufactureDarkGenomeRobot(db, b, localOwner, { env: ownerPasswordEnv }));
+        }
+        if (path === '/api/admin/dark-genomes/infuse') {
+          return send(res, 200, infuseDarkGenesIntoRobot(db, b, localOwner, { env: ownerPasswordEnv }));
+        }
+        if (path === '/api/admin/dark-genomes/audit') {
+          return send(res, 200, auditDarkRobotContainment(db, b.robotId, { env: ownerPasswordEnv }));
+        }
         if (path === '/api/admin/experiments') return send(res, 201, proposeExperiment(db, b));
       }
       return send(res, 404, { error: 'Route unavailable' });

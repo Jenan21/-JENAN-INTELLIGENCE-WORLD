@@ -152,6 +152,15 @@ export const MANAGED_ENCRYPTED_TARGETS = Object.freeze([
     domain: 'world-deliveries',
     fields: Object.freeze(['manifest_json']),
   }),
+  Object.freeze({
+    key: 'dark_genome_deployments',
+    table: 'dark_genome_deployments',
+    idColumn: 'id',
+    worldColumn: null,
+    defaultWorld: 'intelligence',
+    domain: 'dark-genome-forge',
+    fields: Object.freeze(['containment_profile_json']),
+  }),
 ]);
 
 function requireOwner(actor) {

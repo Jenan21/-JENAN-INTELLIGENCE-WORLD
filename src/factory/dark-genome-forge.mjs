@@ -1593,7 +1593,26 @@ export function manufactureDarkGenomeRobot(db, input, actor, { env = process.env
   });
 
   return transact(db, () => {
-    const customGeneIds = ensureDarkGenesRegistered(db, requiredGenes, actor, autoSeedDarkGenes);
+    const darkCustomGeneIds = ensureDarkGenesRegistered(db, requiredGenes, actor, autoSeedDarkGenes);
+    const extraNonDarkCustomGeneIds = [];
+    for (const rawCid of Array.isArray(input?.extraCustomGeneIds) ? input.extraCustomGeneIds : []) {
+      const cleanCid = cleanText(rawCid, 'extraCustomGeneId', 160);
+      const found = get(
+        db,
+        `SELECT id, category FROM custom_gene_definitions WHERE (id=? OR code=?) AND status='ACTIVE'`,
+        cleanCid,
+        cleanCid,
+      );
+      if (!found) {
+        throw new DomainError(`Extra custom gene not found or inactive: ${cleanCid}`, 404);
+      }
+      const cat = String(found.category || '').trim().toLowerCase();
+      if (cat === 'dark-sense' || cat === 'dark-mind' || cat === 'dark-guard' || found.id.startsWith('custom.dark-')) {
+        throw new DomainError('Dark genes must be supplied via lineage or extraDarkGeneCodes, not extraCustomGeneIds', 403);
+      }
+      extraNonDarkCustomGeneIds.push(found.id);
+    }
+    const customGeneIds = [...new Set([...darkCustomGeneIds, ...extraNonDarkCustomGeneIds])];
 
     const produced = manufactureCustomRobot(
       db,

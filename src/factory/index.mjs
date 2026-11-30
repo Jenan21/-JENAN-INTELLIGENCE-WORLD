@@ -43,6 +43,8 @@ import { ensureAcademySelfEvolutionSchema } from '../academy/academy-self-evolut
 import { ensureEncryptionCenterSchema } from '../security/encryption-center-service.mjs';
 import { ensureWorldFulfillmentSchema } from '../sales/world-fulfillment-pipeline.mjs';
 import { ensureDarkGenomeForgeSchema, getDarkGenomeForgeSummary } from './dark-genome-forge.mjs';
+import { ensureCryptoSniperCorpsSchema } from '../trading/crypto-sniper-corps.mjs';
+import { ensureExchangeSimSchema } from '../exchange-sim/matching-engine.mjs';
 
 export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensureAcademySchema(db);
@@ -65,6 +67,8 @@ export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensureEncryptionCenterSchema(db);
   ensureWorldFulfillmentSchema(db);
   ensureDarkGenomeForgeSchema(db);
+  ensureCryptoSniperCorpsSchema(db);
+  ensureExchangeSimSchema(db);
   ensureModelRoutingSchema(db);
   ensureWorkforceTrainingSchema(db);
   ensureWorkforceDemandSchema(db);
@@ -175,6 +179,16 @@ export function privateFactorySnapshot(db,{securityDb=db}={}) {
     darkGenomePureSpecialists: db.prepare("SELECT COUNT(*) AS n FROM dark_genome_deployments WHERE mode='PURE_DARK_SPECIALIST'").get().n,
     darkGenomeHybridInfused: db.prepare("SELECT COUNT(*) AS n FROM dark_genome_deployments WHERE mode='HYBRID_DARK_INFUSED'").get().n,
     darkGenomeCompromisedContainment: db.prepare("SELECT COUNT(*) AS n FROM dark_genome_deployments WHERE qualification_status='CONTAINMENT_COMPROMISED'").get().n,
+    cryptoCorpsSquads: count('crypto_corps_squads'),
+    cryptoCorpsMembers: count('crypto_corps_members'),
+    cryptoOpportunityEvaluations: count('crypto_opportunity_evaluations'),
+    cryptoPaperPositions: count('crypto_paper_positions'),
+    cryptoAccountabilityCases: count('crypto_accountability_ledger'),
+    cryptoExpansionProposals: count('crypto_expansion_proposals'),
+    exchangeSimMarkets: count('exsim_markets'),
+    exchangeSimAccounts: count('exsim_accounts'),
+    exchangeSimOrders: count('exsim_orders'),
+    exchangeSimTrades: count('exsim_trades'),
     executableRobotsProducedByThisFactory: db.prepare("SELECT COUNT(*) AS n FROM pilot_trio_robots WHERE state IN ('CERTIFIED_READY','ACTIVE_PILOT')").get().n,
     automaticTasksStarted: 0,
     externalModelCalls: db.prepare("SELECT COUNT(*) AS n FROM pilot_trio_runs WHERE mode='LIVE_MODEL' AND status='COMPLETED'").get().n,

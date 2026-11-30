@@ -90,7 +90,8 @@ test('2. initializeExchangeSimEnvironment is idempotent and seeds 42 markets, ca
   assert.equal(res1.alreadyInitialized, false);
   assert.equal(res1.mode, 'PAPER_TRAINING_ONLY');
   assert.equal(res1.marketsCount, 42);
-  assert.equal(res1.accountsCount, 6); // owner-practice + 5 default squads
+  assert.equal(res1.accountsCount, 7); // owner-practice + demo-tajriba (تجربه) + 5 default squads
+  assert.equal(res1.demoAccountId, 'demo-tajriba');
   assert.ok(res1.insertedCandles >= 42 * 240);
 
   const portfolio = getAccountPortfolio(db, 'owner-practice');
@@ -99,12 +100,18 @@ test('2. initializeExchangeSimEnvironment is idempotent and seeds 42 markets, ca
   assert.equal(portfolio.usdt.locked, '0.00');
   assert.equal(portfolio.totalEquityUsdt, '100000.00');
 
+  const demoPortfolio = getAccountPortfolio(db, 'demo-tajriba');
+  assert.equal(demoPortfolio.account.label, 'مستخدم: تجربه');
+  assert.equal(demoPortfolio.account.mode, 'PAPER_TRAINING_ONLY');
+  assert.equal(demoPortfolio.usdt.free, '10000.00');
+  assert.equal(demoPortfolio.totalEquityUsdt, '10000.00');
+
   // Second call is idempotent and does not duplicate or alter accounts/markets
   const res2 = initializeExchangeSimEnvironment(db, { seed: 4242 }, SUPER_ADMIN);
   assert.equal(res2.alreadyInitialized, true);
   assert.equal(res2.insertedMarkets, 0);
   assert.equal(res2.marketsCount, 42);
-  assert.equal(res2.accountsCount, 6);
+  assert.equal(res2.accountsCount, 7);
   db.close();
 });
 

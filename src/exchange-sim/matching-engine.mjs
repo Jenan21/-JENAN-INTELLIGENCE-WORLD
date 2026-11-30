@@ -950,6 +950,7 @@ export function initializeExchangeSimEnvironment(db, input = {}, actor) {
     };
 
     ensureAccountInternal('owner-practice', 'محفظة المالك التدريبية الرئيسية', 'OWNER', null, ownerInitialUsdt);
+    ensureAccountInternal('demo-tajriba', 'مستخدم: تجربه', 'OWNER', null, '10000.00');
     if (includeSquadAccounts) {
       for (const sq of EXCHANGE_SIM_DEFAULT_SQUADS) {
         ensureAccountInternal(sq.accountId, sq.label, 'SQUAD', sq.squadKey, squadInitialUsdt);
@@ -974,6 +975,7 @@ export function initializeExchangeSimEnvironment(db, input = {}, actor) {
       mode: 'PAPER_TRAINING_ONLY',
       branding: EXCHANGE_SIM_BRANDING,
       ownerAccountId: 'owner-practice',
+      demoAccountId: 'demo-tajriba',
       marketsCount: totalMarkets,
       accountsCount: totalAccounts,
       insertedMarkets,

@@ -847,7 +847,12 @@
       </div>
       <div class="sim-banner-pill">
         <span class="sim-dot"></span>
-        <span>بيئة تدريب ومحاكاة 100% — تداول ورقي بدون أموال حقيقية</span>
+        <span>بيئة تدريب ومحاكاة 100% — تداول ورقي</span>
+      </div>
+      <div class="sim-banner-pill" id="demoUserPill" style="border-color:rgba(14,203,129,0.55);color:var(--text-primary);background:rgba(14,203,129,0.12);">
+        <span>👤 المستخدم: <strong class="gold" id="hdrDemoUsername">تجربه</strong></span>
+        <span style="opacity:0.4;">|</span>
+        <span class="num up" id="hdrDemoBalance">10,000.00 USDT</span>
       </div>
     </div>
 
@@ -1057,14 +1062,16 @@
     <div class="ws-pane active" id="pane-squads">
       <div class="capital-vault-bar" aria-label="صندوق تمويل واختبار الفرق التجريبي">
         <div class="capital-vault-group">
-          <strong style="color:var(--gold);font-size:12px;">💰 صندوق رأس مال الفرق (USDT):</strong>
+          <strong style="color:var(--green);font-size:12px;">👤 اسم المستخدم:</strong>
+          <input type="text" id="demoUsernameInput" class="capital-input" style="width:110px;direction:rtl;text-align:right;color:var(--text-primary);border-color:rgba(14,203,129,0.55);" value="تجربه" maxlength="32" aria-label="اسم المستخدم التجريبي" />
+          <strong style="color:var(--gold);font-size:12px;">💰 الرصيد (USDT):</strong>
           <input type="number" id="corpsCapitalInput" class="capital-input" min="100" max="10000000" step="100" value="10000" aria-label="مبلغ رأس مال الفرق بالدولار" />
           <button class="btn btn-sm" data-capital-preset="1000" type="button">1,000$</button>
           <button class="btn btn-sm" data-capital-preset="5000" type="button">5,000$</button>
           <button class="btn btn-sm active-speed" data-capital-preset="10000" type="button">10,000$</button>
           <button class="btn btn-sm" data-capital-preset="25000" type="button">25,000$</button>
           <button class="btn btn-sm" data-capital-preset="100000" type="button">100,000$</button>
-          <button class="btn btn-gold" id="btnApplyCorpsCapital" type="button">🚀 اعتماد المبلغ وبدء اختبار الفرق</button>
+          <button class="btn btn-gold" id="btnApplyCorpsCapital" type="button">🚀 تفعيل الحساب وبدء اختبار الفرق</button>
         </div>
         <div class="capital-split-summary" id="capitalSplitSummary"></div>
       </div>
@@ -1252,7 +1259,8 @@
         zoneFilter: 'ALL',
         searchQuery: '',
         timeframe: '5m',
-        activeAccountId: 'owner-practice',
+        activeAccountId: 'demo-tajriba',
+        demoUsername: 'تجربه',
         orderSide: 'BUY',
         orderType: 'MARKET',
         indicators: { ema: true, bb: true, vol: true, rsi: true, overlays: true },
@@ -1366,7 +1374,7 @@
           });
         }
 
-        // Owner & 5 Sniper Squads Accounts — funded EXACTLY from cleanCapital (default 10,000 USDT)
+        // Demo User ('تجربه') & 5 Sniper Squads Accounts — funded EXACTLY from cleanCapital (default 10,000 USDT)
         const createAcc = (id, label, ownerType, initialUsdt) => {
           state.accounts.set(id, {
             id, label, ownerType, initialUsdt,
@@ -1374,7 +1382,10 @@
             realizedPnl: 0, totalFees: 0,
           });
         };
+        const uName = (state.demoUsername || 'تجربه').trim() || 'تجربه';
+        createAcc('demo-tajriba', `👤 مستخدم: ${uName} (${fmtNum(cleanCapital, 0)} USDT)`, 'OWNER', cleanCapital);
         createAcc('owner-practice', `محفظة المالك التدريبية (${fmtCompactUsd(cleanCapital)} USDT)`, 'OWNER', cleanCapital);
+        if (!state.accounts.has(state.activeAccountId)) state.activeAccountId = 'demo-tajriba';
 
         state.squads = [
           { id: 'squad-new-gem-hunters', code: 'S1', name: 'فرقة قناصي الإدراجات الجديدة', strategy: 'مشاريع حقيقية نظيفة + سيولة مقفلة', allocationPct: 20, wins: 0, losses: 0, grossProfit: 0, grossLoss: 0, status: 'ACTIVE', statusLabel: 'نشط — رصد الإدراجات' },
@@ -1392,8 +1403,8 @@
           createAcc(sq.id, sq.name, 'SQUAD', share);
         });
 
-        pushFeed('command', 'القيادة العليا', 'SYSTEM', `💰 تم إيداع وتوزيع ${fmtNum(cleanCapital, 2)} USDT بدقة على الفرق الخمسة — بدء الاختبار الحي الصادق من الصفر!`);
-        pushCommand('القيادة العليا', 'CAPITAL_ALLOCATED', 'CORPS', `تخصيص رأس المال التجريبي (${fmtNum(cleanCapital, 2)} USDT): S1 20% (${fmtNum(cleanCapital * 0.20, 0)}$) • S2 25% (${fmtNum(cleanCapital * 0.25, 0)}$) • S3 25% (${fmtNum(cleanCapital * 0.25, 0)}$) • S4 15% (${fmtNum(cleanCapital * 0.15, 0)}$) • S5 احتياطي 15% (${fmtNum(cleanCapital * 0.15, 0)}$).`);
+        pushFeed('command', 'القيادة العليا', 'SYSTEM', `👤 تم تفعيل حساب المستخدم «${uName}» برصيد ${fmtNum(cleanCapital, 2)} USDT وتوزيعها بدقة على الفرق الخمسة!`);
+        pushCommand('القيادة العليا', 'CAPITAL_ALLOCATED', uName, `حساب «${uName}» (${fmtNum(cleanCapital, 2)} USDT): S1 20% (${fmtNum(cleanCapital * 0.20, 0)}$) • S2 25% (${fmtNum(cleanCapital * 0.25, 0)}$) • S3 25% (${fmtNum(cleanCapital * 0.25, 0)}$) • S4 15% (${fmtNum(cleanCapital * 0.15, 0)}$) • S5 احتياطي 15% (${fmtNum(cleanCapital * 0.15, 0)}$).`);
 
         // Kick off one proportionally-sized Alpha entry and Risk Shield trap scan so the fund goes to work immediately!
         squadEnterPosition(state.squads[1], 'RWAVLTUSDT', null, 'دخول Alpha متدرّج (Graduation Score 91)', { riskFraction: 0.22 });
@@ -3098,6 +3109,14 @@
         const splitEl = document.getElementById('capitalSplitSummary');
         if (splitEl) splitEl.innerHTML = splitChips.join('<span style="opacity:0.35">•</span>');
 
+        const hdrUser = document.getElementById('hdrDemoUsername');
+        const hdrBal = document.getElementById('hdrDemoBalance');
+        if (hdrUser) hdrUser.textContent = state.demoUsername || 'تجربه';
+        if (hdrBal) {
+          hdrBal.textContent = `${fmtNum(totalEq, 2)} USDT (${roiPct >= 0 ? '+' : ''}${fmtNum(roiPct, 2)}%)`;
+          hdrBal.className = `num ${totalNet >= 0 ? 'up' : 'down'}`;
+        }
+
         document.getElementById('cntSquads').textContent = String(state.squads.length);
         document.getElementById('corpsKpis').innerHTML = `
           <div class="kpi-box"><div class="kpi-label">رأس المال المودَع للفرق</div><div class="kpi-val num">${esc(fmtNum(state.corpsInitialCapital, 2))} USDT</div></div>
@@ -3539,7 +3558,8 @@
         });
       }
 
-      // Custom Corps Capital Vault Controls (e.g. 10,000 USDT live test!)
+      // Custom Corps Capital Vault Controls (default user: تجربه | 10,000 USDT live test!)
+      const userInput = document.getElementById('demoUsernameInput');
       const capInput = document.getElementById('corpsCapitalInput');
       const presetBtns = document.querySelectorAll('[data-capital-preset]');
       function applyCustomCorpsCapital(rawAmount) {
@@ -3548,13 +3568,17 @@
           showToast('يرجى إدخال مبلغ تجريبي صحيح بين 100 و 10,000,000 USDT', 'err');
           return;
         }
+        const uname = (userInput ? userInput.value : state.demoUsername).trim().slice(0, 32) || 'تجربه';
+        state.demoUsername = uname;
+        if (userInput) userInput.value = uname;
         if (capInput) capInput.value = String(amt);
         presetBtns.forEach((b) => b.classList.toggle('active-speed', Number(b.dataset.capitalPreset) === amt));
         initLocalState(amt);
+        state.activeAccountId = 'demo-tajriba';
         populateAccountSelector();
         renderDynamicOrderFields();
         renderAll();
-        showToast(`💰 تم إيداع ${fmtNum(amt, 2)} USDT وتوزيعها على الفرق الخمسة وبدء الاختبار الحي!`, 'ok');
+        showToast(`👤 تم تفعيل حساب «${uname}» برصيد ${fmtNum(amt, 2)} USDT وبدء اختبار الفرق الحي!`, 'ok');
       }
       presetBtns.forEach((btn) => {
         btn.addEventListener('click', () => applyCustomCorpsCapital(btn.dataset.capitalPreset));
@@ -3565,6 +3589,11 @@
         capInput.addEventListener('keydown', (e) => {
           if (e.key === 'Enter') applyCustomCorpsCapital(capInput.value);
         });
+        if (userInput) {
+          userInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') applyCustomCorpsCapital(capInput.value);
+          });
+        }
       }
 
       document.getElementById('btnStepOnce').addEventListener('click', async () => {

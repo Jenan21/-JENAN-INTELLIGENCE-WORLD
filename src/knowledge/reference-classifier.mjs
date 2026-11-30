@@ -258,6 +258,11 @@ export function detectSensitiveIdentifiers(text) {
     blocking.add('IBAN');
     rest = rest.replace(match[0], ' ');
   }
+  // Ignore strict RFC-4122 UUIDs and 64-char hex digests (containing at least one hex letter)
+  // so internal entity IDs/hashes never trigger false-positive Luhn NATIONAL_ID / PAYMENT_CARD hits.
+  rest = rest
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/gi, ' ')
+    .replace(/\b(?=[0-9a-f]*[a-f])[0-9a-f]{64}\b/gi, ' ');
   for (const match of rest.matchAll(/(?<![\d.,])[12]\d{9}(?![\d.,])/g)) {
     if (luhn(match[0])) {
       blocking.add('NATIONAL_ID');
@@ -272,6 +277,6 @@ export function detectSensitiveIdentifiers(text) {
     }
   }
   if (/[^\s@]+@[^\s@]+\.[a-z]{2,}/i.test(ascii)) warnings.add('EMAIL');
-  if (/(?<![\d])(?:\+?966|00966|0)5\d{8}(?![\d])/.test(ascii.replace(/[ -]/g, ''))) warnings.add('PHONE');
+  if (/(?<![\d])(?:\+?966|00966|0)5\d{8}(?![\d])/.test(rest.replace(/[ -]/g, ''))) warnings.add('PHONE');
   return Object.freeze({ blocking: Object.freeze([...blocking]), warnings: Object.freeze([...warnings]) });
 }

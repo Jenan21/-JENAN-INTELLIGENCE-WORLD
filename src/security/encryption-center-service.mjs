@@ -161,6 +161,24 @@ export const MANAGED_ENCRYPTED_TARGETS = Object.freeze([
     domain: 'dark-genome-forge',
     fields: Object.freeze(['containment_profile_json']),
   }),
+  Object.freeze({
+    key: 'crypto_opportunity_evaluations',
+    table: 'crypto_opportunity_evaluations',
+    idColumn: 'id',
+    worldColumn: null,
+    defaultWorld: 'intelligence',
+    domain: 'crypto-sniper-corps',
+    fields: Object.freeze(['plan_json']),
+  }),
+  Object.freeze({
+    key: 'crypto_accountability_ledger',
+    table: 'crypto_accountability_ledger',
+    idColumn: 'id',
+    worldColumn: null,
+    defaultWorld: 'intelligence',
+    domain: 'crypto-sniper-corps',
+    fields: Object.freeze(['details_json']),
+  }),
 ]);
 
 function requireOwner(actor) {

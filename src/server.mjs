@@ -171,6 +171,30 @@ import {
   listDarkGenomeDeployments,
 } from './factory/dark-genome-forge.mjs';
 import {
+  getCryptoCorpsCatalog,
+  getCryptoCorpsOverview,
+  provisionCryptoSniperCorps,
+  evaluateCryptoOpportunity,
+  openPaperPosition,
+  updateOrClosePaperPosition,
+  recordSquadErrorAndAccountability,
+  runSupremeCommandOversightCycle,
+  expandCryptoSquad,
+} from './trading/crypto-sniper-corps.mjs';
+import {
+  getExchangeSimCatalog,
+  initializeExchangeSimEnvironment,
+  createSimAccount,
+  getAccountPortfolio,
+  getMarketOrderbook,
+  getMarketCandlesWithIndicators,
+  placeSimOrder,
+  cancelSimOrder,
+  stepMarketTick,
+  injectBattleScenario,
+  getExchangeSimSnapshot,
+} from './exchange-sim/matching-engine.mjs';
+import {
   registerEncyclopediaDomain,
   seedMasterEncyclopediaDomains,
   listEncyclopediaDomains,
@@ -229,6 +253,7 @@ import {assertApiPreparationLock, prelaunchReadiness, PrelaunchLockedError} from
 
 const MAX_BODY = 120_000;
 const BASE = new URL('../public/index.html', import.meta.url);
+const EXCHANGE_SIM_HTML_PATH = new URL('../public/exchange-sim.html', import.meta.url);
 const randomToken = () => randomBytes(32).toString('hex');
 
 function safeEqual(a, b) {
@@ -449,6 +474,17 @@ export function createServer(options = {}) {
     clock: options.ownerPasswordClock,
   });
   const html = readFileSync(BASE);
+  const exchangeSimHtml = readFileSync(EXCHANGE_SIM_HTML_PATH);
+  const readExchangeSimSnapshotSafe = (searchParams) => {
+    const marketCount = db.prepare('SELECT COUNT(*) AS n FROM exsim_markets').get().n;
+    if (marketCount === 0) {
+      return { initialized: false, catalog: getExchangeSimCatalog() };
+    }
+    const accountId = searchParams.get('accountId') || 'owner-practice';
+    const symbol = searchParams.get('symbol') || 'BTCUSDT';
+    const timeframe = searchParams.get('timeframe') || '5m';
+    return getExchangeSimSnapshot(db, { accountId, symbol, timeframe });
+  };
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');
@@ -460,6 +496,15 @@ export function createServer(options = {}) {
           'cache-control': 'no-store', 'x-frame-options': 'DENY',
           'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
         }); res.end(html); return;
+      }
+      if (req.method === 'GET' && (path === '/exchange-sim' || path === '/exchange-sim/')) {
+        if (disableLegacyOwnerAuth) return send(res, 404, { error: 'Route unavailable' });
+        res.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8', 'content-length': exchangeSimHtml.length,
+          'cache-control': 'no-store', 'x-frame-options': 'DENY',
+          'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
+          'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+        }); res.end(exchangeSimHtml); return;
       }
       if (req.method === 'POST' && path === '/api/login') {
         if (disableLegacyOwnerAuth) return send(res, 404, { error: 'Route unavailable' });
@@ -564,6 +609,7 @@ export function createServer(options = {}) {
         const encryptionCenter = inspectEncryptionCenterStatus(db, { env: ownerPasswordEnv });
         const worldFulfillment = getFulfillmentPipelineSummary(db);
         const darkGenomeForge = getDarkGenomeForgeSummary(db);
+        const cryptoSniperCorps = getCryptoCorpsOverview(db, { env: ownerPasswordEnv });
         return send(res, 200, {
           name: 'JENAN INTELLIGENCE WORLD', version: '0.6.0-central-engines',
           architectureVersion: '2.1.0-secret-world-production-and-evolution',
@@ -587,6 +633,7 @@ export function createServer(options = {}) {
           encryptionCenter,
           worldFulfillment,
           darkGenomeForge,
+          cryptoSniperCorps,
           centralEngines,
           sales: salesSummary,
           orchestration: orchestrationSummary,
@@ -605,6 +652,7 @@ export function createServer(options = {}) {
             { key: 'factory', label: 'مصنع الروبوتات وإدارة القوى الرقمية', status: 'LOCAL_ENGINE' },
             { key: 'freeform_genome_composer', label: 'مُركّب الجينات والصفات الحر بلا قيود برمجية (682+ جين مخصص وتهجين أجيال)', status: 'READY' },
             { key: 'dark_genome_forge', label: 'مصنع الجينوم الظلامي الدفاعي المحكوم (26 جين + 17 سلالة نقية + 6 حزم هجينة + احتواء دستوري)', status: 'READY' },
+            { key: 'crypto_sniper_corps', label: 'فيلق القنص والاستخبارات الرقمية والقيادة العليا (5 فرق + 14 استراتيجية + محاكاة ورقية)', status: cryptoSniperCorps.provisioned ? 'OPERATIONAL_PAPER_ONLY' : 'READY_TO_PROVISION' },
             { key: 'robot_constitutions', label: 'محرك دستور وسياسات الروبوتات الديناميكية عند الإنتاج (مقيّد / قسم / سقف / بلا حدود / مخصص)', status: 'READY' },
             { key: 'robot_production_engine', label: 'محرك إنتاج الروبوتات والتغطية 9×4 والتوريد (شراء/إيجار)', status: 'READY' },
             { key: 'robot_evolution_rd', label: 'محرك التطوير المستمر والخبرة والترقية الجيلية (R&D)', status: 'OPERATIONAL' },
@@ -865,6 +913,7 @@ export function createServer(options = {}) {
         path.startsWith('/api/v1/experiences/') ||
         path.startsWith('/api/v1/encryption/') ||
         path.startsWith('/api/v1/fulfillment/') ||
+        path.startsWith('/api/v1/trading/') ||
         path.startsWith('/api/bridge/owner/executive/') ||
         path.startsWith('/api/bridge/owner/sales/') ||
         path.startsWith('/api/bridge/owner/orchestration/') ||
@@ -874,7 +923,8 @@ export function createServer(options = {}) {
         path.startsWith('/api/bridge/owner/encyclopedia/') ||
         path.startsWith('/api/bridge/owner/experiences/') ||
         path.startsWith('/api/bridge/owner/encryption/') ||
-        path.startsWith('/api/bridge/owner/fulfillment/')
+        path.startsWith('/api/bridge/owner/fulfillment/') ||
+        path.startsWith('/api/bridge/owner/trading/')
       ) {
         if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
         const auth = req.headers.authorization || '';
@@ -1543,6 +1593,102 @@ export function createServer(options = {}) {
           const actor = resolvePortalActor(b);
           return send(res, 201, sealAndDispatchFulfillmentToWorld(db, b, actor, { env: ownerPasswordEnv }));
         }
+
+        // Sovereign Crypto Alpha, Breakout & Tactical Sniper Corps (Paper Simulation & Intelligence Only)
+        if (req.method === 'GET' && sub === '/api/v1/trading/crypto-corps/catalog') {
+          return send(res, 200, getCryptoCorpsCatalog());
+        }
+        if (req.method === 'GET' && sub === '/api/v1/trading/crypto-corps/overview') {
+          return send(res, 200, getCryptoCorpsOverview(db, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/trading/crypto-corps/provision') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, provisionCryptoSniperCorps(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/trading/crypto-corps/evaluate') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, evaluateCryptoOpportunity(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/trading/crypto-corps/positions/open') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, openPaperPosition(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/trading/crypto-corps/positions/update') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 200, updateOrClosePaperPosition(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/trading/crypto-corps/accountability/record') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, recordSquadErrorAndAccountability(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/trading/crypto-corps/oversight/run') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 200, runSupremeCommandOversightCycle(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/trading/crypto-corps/squads/expand') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, expandCryptoSquad(db, b, actor, { env: ownerPasswordEnv }));
+        }
+
+        // «جنان تداول» Sovereign Exchange Training Simulator (PAPER_TRAINING_ONLY)
+        if (req.method === 'GET' && sub === '/api/v1/trading/exchange-sim/catalog') {
+          return send(res, 200, getExchangeSimCatalog());
+        }
+        if (req.method === 'GET' && sub === '/api/v1/trading/exchange-sim/snapshot') {
+          return send(res, 200, readExchangeSimSnapshotSafe(url.searchParams));
+        }
+        if (req.method === 'GET' && sub === '/api/v1/trading/exchange-sim/orderbook') {
+          const symbol = url.searchParams.get('symbol') || 'BTCUSDT';
+          const levels = Number(url.searchParams.get('levels') || 15);
+          return send(res, 200, getMarketOrderbook(db, symbol, { levels }));
+        }
+        if (req.method === 'GET' && sub === '/api/v1/trading/exchange-sim/candles') {
+          const symbol = url.searchParams.get('symbol') || 'BTCUSDT';
+          const timeframe = url.searchParams.get('timeframe') || '5m';
+          const limit = Number(url.searchParams.get('limit') || 80);
+          return send(res, 200, getMarketCandlesWithIndicators(db, symbol, { timeframe, limit }));
+        }
+        if (req.method === 'GET' && sub === '/api/v1/trading/exchange-sim/portfolio') {
+          const accountId = url.searchParams.get('accountId') || 'owner-practice';
+          return send(res, 200, getAccountPortfolio(db, accountId));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/trading/exchange-sim/initialize') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, initializeExchangeSimEnvironment(db, b, actor));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/trading/exchange-sim/accounts') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, createSimAccount(db, b, actor));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/trading/exchange-sim/orders') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, placeSimOrder(db, b, actor));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/trading/exchange-sim/orders/cancel') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 200, cancelSimOrder(db, b, actor));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/trading/exchange-sim/tick') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 200, stepMarketTick(db, b, actor));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/trading/exchange-sim/scenarios') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 200, injectBattleScenario(db, b, actor));
+        }
         return send(res, 404, { error: 'Route unavailable' });
       }
       if (path.startsWith('/api/bridge/') || path.startsWith('/api/v1/engines/')) {
@@ -1755,6 +1901,15 @@ export function createServer(options = {}) {
           factoryRobots: listFactoryRobots(db, { limit: 100 }),
         });
       }
+      if (req.method === 'GET' && path === '/api/admin/crypto-corps') {
+        return send(res, 200, {
+          overview: getCryptoCorpsOverview(db, { env: ownerPasswordEnv }),
+          catalog: getCryptoCorpsCatalog(),
+        });
+      }
+      if (req.method === 'GET' && path === '/api/admin/exchange-sim/snapshot') {
+        return send(res, 200, readExchangeSimSnapshotSafe(url.searchParams));
+      }
       if (req.method === 'POST') {
         if (enforcePrelaunchLock) assertApiPreparationLock(req.method, path);
         const bodyLimit = path === '/api/admin/engines/execute' ? MAX_ENGINE_HTTP_BODY_BYTES : MAX_BODY;
@@ -1863,6 +2018,42 @@ export function createServer(options = {}) {
         }
         if (path === '/api/admin/dark-genomes/audit') {
           return send(res, 200, auditDarkRobotContainment(db, b.robotId, { env: ownerPasswordEnv }));
+        }
+        if (path === '/api/admin/crypto-corps/provision') {
+          return send(res, 201, provisionCryptoSniperCorps(db, b, localOwner, { env: ownerPasswordEnv }));
+        }
+        if (path === '/api/admin/crypto-corps/evaluate') {
+          return send(res, 201, evaluateCryptoOpportunity(db, b, localOwner, { env: ownerPasswordEnv }));
+        }
+        if (path === '/api/admin/crypto-corps/positions/open') {
+          return send(res, 201, openPaperPosition(db, b, localOwner, { env: ownerPasswordEnv }));
+        }
+        if (path === '/api/admin/crypto-corps/positions/update') {
+          return send(res, 200, updateOrClosePaperPosition(db, b, localOwner, { env: ownerPasswordEnv }));
+        }
+        if (path === '/api/admin/crypto-corps/accountability') {
+          return send(res, 201, recordSquadErrorAndAccountability(db, b, localOwner, { env: ownerPasswordEnv }));
+        }
+        if (path === '/api/admin/crypto-corps/oversight') {
+          return send(res, 200, runSupremeCommandOversightCycle(db, b, localOwner, { env: ownerPasswordEnv }));
+        }
+        if (path === '/api/admin/crypto-corps/expand') {
+          return send(res, 201, expandCryptoSquad(db, b, localOwner, { env: ownerPasswordEnv }));
+        }
+        if (path === '/api/admin/exchange-sim/initialize') {
+          return send(res, 201, initializeExchangeSimEnvironment(db, b, localOwner));
+        }
+        if (path === '/api/admin/exchange-sim/orders') {
+          return send(res, 201, placeSimOrder(db, b, localOwner));
+        }
+        if (path === '/api/admin/exchange-sim/orders/cancel') {
+          return send(res, 200, cancelSimOrder(db, b, localOwner));
+        }
+        if (path === '/api/admin/exchange-sim/scenarios') {
+          return send(res, 200, injectBattleScenario(db, b, localOwner));
+        }
+        if (path === '/api/admin/exchange-sim/tick') {
+          return send(res, 200, stepMarketTick(db, b, localOwner));
         }
         if (path === '/api/admin/experiments') return send(res, 201, proposeExperiment(db, b));
       }

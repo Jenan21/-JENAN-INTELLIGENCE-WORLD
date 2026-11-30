@@ -3,6 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="application-name" content="جنان تداول" />
+  <meta name="theme-color" content="#0B0E11" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230B0E11'/%3E%3Crect x='3' y='3' width='58' height='58' rx='12' fill='none' stroke='%23F0B90B' stroke-width='3'/%3E%3Cpath d='M32 12L50 32L32 52L14 32Z' fill='none' stroke='%23F0B90B' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='7' fill='%230ECB81'/%3E%3C/svg%3E" />
   <title>جنان تداول | JENAN TRADING — محاكي التداول التدريبي السيادي</title>
   <style>
     :root {
@@ -829,6 +832,7 @@
       <button class="btn btn-sm" data-speed="3" type="button">3x</button>
       <button class="btn btn-sm" data-speed="8" type="button">8x</button>
       <button class="btn btn-sm" id="btnStepOnce" type="button">⏭ خطوة واحدة</button>
+      <button class="btn btn-sm active-speed" id="btnAutoFollow" type="button" title="الانتقال التلقائي بالشارت إلى أحدث صفقة تنفذها الفرق">🎯 تتبّع الصفقات</button>
       <span class="engine-badge" id="engineModeBadge">جاري الفحص...</span>
     </div>
   </header>
@@ -1191,6 +1195,7 @@
         mode: 'LOCAL_TRAINING_ENGINE',
         running: true,
         speed: 1,
+        autoFollowTrades: true,
         selectedSymbol: 'IGNITEUSDT',
         zoneFilter: 'ALL',
         searchQuery: '',
@@ -1728,27 +1733,40 @@
       }
 
       /* ================= LIVE 5-SQUAD SNIPER AUTOPILOT ================= */
-      function squadEnterPosition(squad, symbol, budgetUsdt, reasonAr) {
+      function squadEnterPosition(squad, symbol, budgetUsdt, reasonAr, opts = {}) {
+        if (!squad || squad.status === 'REHAB') return false;
         const key = `${squad.id}:${symbol}`;
         if (state.squadPositions.has(key)) return false;
         const m = state.markets.get(symbol);
         const acc = state.accounts.get(squad.id);
-        if (!m || !acc) return false;
+        if (!m || !acc || m.meta.isTrapCoin) return false;
         const usdt = getBal(acc, 'USDT');
-        const actualBudget = Math.min(budgetUsdt, usdt.free * 0.42);
+        const actualBudget = Math.min(budgetUsdt, usdt.free * 0.38);
         if (actualBudget < 250) return false;
-        const qty = actualBudget / m.lastPrice;
+        const fillPrice = m.lastPrice * 1.0005;
+        const qty = actualBudget / fillPrice;
+        const slMult = opts.slMult || 0.968;
+        const tp1Mult = opts.tp1Mult || 1.038;
+        const tp2Mult = opts.tp2Mult || 1.088;
+        const trailPct = opts.trailPct || 2.2;
         try {
-          settleLocalFill(acc, m, 'BUY', qty, m.lastPrice * 1.0005, 'TAKER', false, null, squad.code);
+          settleLocalFill(acc, m, 'BUY', qty, fillPrice, 'TAKER', false, null, squad.code);
           state.squadPositions.set(key, {
             squadId: squad.id, squadCode: squad.code, squadName: squad.name, symbol,
-            qty, entry: m.lastPrice * 1.0005,
-            sl: m.lastPrice * 0.945,
-            tp1: m.lastPrice * 1.075,
-            tp2: m.lastPrice * 1.18,
-            breakevenLocked: false, tp1Hit: false, peak: m.lastPrice,
+            qty, entry: fillPrice,
+            sl: fillPrice * slMult,
+            tp1: fillPrice * tp1Mult,
+            tp2: fillPrice * tp2Mult,
+            trailPct,
+            breakevenLocked: false, tp1Hit: false, peak: fillPrice,
+            openedTick: state.tickCounter,
+            hitAndRun: Boolean(opts.hitAndRun),
           });
-          pushFeed('entry', squad.name, symbol, `قنص ${symbol} عند ${fmtNum(m.lastPrice, m.dp)} بمبلغ ${fmtNum(actualBudget, 0)} USDT — ${reasonAr}`);
+          pushFeed('entry', squad.name, symbol, `قنص ${symbol} عند ${fmtNum(fillPrice, m.dp)} بمبلغ ${fmtNum(actualBudget, 0)} USDT — ${reasonAr}`);
+          if (state.autoFollowTrades && state.tickCounter > 0) {
+            state.selectedSymbol = symbol;
+            renderDynamicOrderFields();
+          }
           return true;
         } catch { return false; }
       }
@@ -1778,22 +1796,53 @@
           balances: new Map([['USDT', { free: 15000, locked: 0, avgEntry: 1 }]]),
           realizedPnl: 0, totalFees: 0,
         });
+        rebalanceSquadAllocations('إنشاء الفرقة السادسة تلقائيًا');
         pushFeed('command', 'القيادة العليا (التوسّع التلقائي)', 'CORPS', `➕ تم إنشاء «فرقة التوسّع السادسة (S6)» تلقائيًا برأسمال تدريبي 15,000 USDT — ${triggerReason}`);
         pushCommand('القيادة العليا', 'AUTO_SQUAD_EXPANSION', 'S6', `توسّع تلقائي لإنشاء الفرقة السادسة بسبب ارتفاع كثافة الفرص: ${triggerReason}`);
         populateAccountSelector();
+      }
+
+      function rebalanceSquadAllocations(reasonText) {
+        const totalRaw = state.squads.reduce((s, sq) => s + Math.max(6, sq.allocationPct), 0) || 100;
+        let running = 0;
+        state.squads.forEach((sq, idx) => {
+          if (idx === state.squads.length - 1) {
+            sq.allocationPct = Math.max(5, 100 - running);
+          } else {
+            const pct = Math.max(6, Math.round((Math.max(6, sq.allocationPct) / totalRaw) * 100));
+            sq.allocationPct = pct;
+            running += pct;
+          }
+        });
+        if (reasonText) {
+          pushCommand('القيادة العليا', 'ALLOCATION_REBALANCE', 'CORPS', `إعادة موازنة التخصيصات إلى 100% بدقة — ${reasonText}`);
+        }
       }
 
       function runAccountabilityCheck(squad, symbol, lossUsdt) {
         state.accountabilityEventsCount += 1;
         squad.allocationPct = Math.max(8, squad.allocationPct - 3);
         squad.status = 'REHAB';
+        squad.rehabUntilTick = state.tickCounter + 5;
         squad.statusLabel = 'إعادة تأهيل بالأكاديمية ⚖️';
-        pushFeed('command', 'القيادة العليا (محاسبة)', symbol, `⚖️ محاسبة ${squad.name} بعد خسارة ${fmtNum(lossUsdt, 2)} USDT على ${symbol} — خفض التخصيص إلى ${squad.allocationPct}% وإرسال للأكاديمية.`);
-        pushCommand('القيادة العليا', 'ACCOUNTABILITY_PENALTY', squad.name, `توثيق سبب الخسارة على ${symbol} (${fmtNum(lossUsdt, 2)} USDT) + خفض تخصيص ${squad.name} إلى ${squad.allocationPct}% + درس تأهيل إجباري بالأكاديمية.`);
+        rebalanceSquadAllocations();
+        pushFeed('command', 'القيادة العليا (محاسبة)', symbol, `⚖️ محاسبة ${squad.name} بعد خسارة ${fmtNum(Math.abs(lossUsdt), 2)} USDT على ${symbol} — خفض التخصيص إلى ${squad.allocationPct}% وإرسال للأكاديمية.`);
+        pushCommand('القيادة العليا', 'ACCOUNTABILITY_PENALTY', squad.name, `توثيق سبب الخسارة على ${symbol} (${fmtNum(Math.abs(lossUsdt), 2)} USDT) + خفض تخصيص ${squad.name} إلى ${squad.allocationPct}% + درس تأهيل إجباري بالأكاديمية.`);
       }
 
       function runSquadAutoPilotTick() {
-        // 1. Evaluate all active squad positions for Capital Protection (TP1 -> Breakeven), Blowoff Exit, TP2, or SL
+        // 0. Graduate any squad that completed its Academy rehabilitation ticks
+        for (const sq of state.squads) {
+          if (sq.status === 'REHAB' && sq.rehabUntilTick && state.tickCounter >= sq.rehabUntilTick) {
+            sq.status = sq.isExpanded ? 'EXPANDED' : 'ACTIVE';
+            sq.statusLabel = sq.isExpanded ? 'توسّع فوري مفعّل ✨' : 'نشط — مؤهّل بعد التطوير ✅';
+            sq.rehabUntilTick = null;
+            pushFeed('command', 'القيادة العليا (تأهيل)', sq.code, `🎓 تخرّج ${sq.name} من إعادة التأهيل بالأكاديمية وعودته للعمل الميداني بضوابط مشدّدة.`);
+            pushCommand('القيادة العليا', 'REHAB_GRADUATED', sq.name, `اجتياز إعادة التأهيل والعودة بحالة نشطة ومراقبة مستمرة.`);
+          }
+        }
+
+        // 1. Evaluate all active squad positions for Capital Protection (TP1 -> Breakeven), Trailing Stop, Blowoff Exit, TP2, or SL
         for (const [key, pos] of [...state.squadPositions.entries()]) {
           const m = state.markets.get(pos.symbol);
           const sq = state.squads.find((s) => s.id === pos.squadId);
@@ -1805,8 +1854,8 @@
           const pnlPct = ((m.lastPrice - pos.entry) / pos.entry) * 100;
           pos.peak = Math.max(pos.peak, m.lastPrice);
 
-          // Blowoff top detector: upper wick > 48% + weak taker buy -> EMERGENCY EARLY EXIT BEFORE COLLAPSE!
-          if (latest && latest.upperWickRatio > 0.48 && latest.takerBuyPct < 38 && pnlPct > 1.5) {
+          // Blowoff top detector: upper wick > 45% + weak taker buy -> EMERGENCY EARLY EXIT BEFORE COLLAPSE!
+          if (latest && latest.upperWickRatio > 0.45 && latest.takerBuyPct < 40 && pnlPct > 1.0) {
             const tr = settleLocalFill(acc, m, 'SELL', pos.qty, m.lastPrice * 0.999, 'TAKER', false, null, sq.code);
             sq.wins += 1; sq.grossProfit += Math.max(0, tr.realizedPnl);
             state.squadPositions.delete(key);
@@ -1822,11 +1871,17 @@
             pos.qty -= sellQty;
             pos.tp1Hit = true;
             pos.breakevenLocked = true;
-            pos.sl = pos.entry * 1.003; // Breakeven + fee buffer!
+            pos.sl = Math.max(pos.sl, pos.entry * 1.003); // Breakeven + fee buffer!
             sq.wins += 1; sq.grossProfit += Math.max(0, tr.realizedPnl);
             pushFeed('profit', 'تأمين رأس المال', pos.symbol, `💰 ${sq.name}: جني 50% عند TP1 (+${fmtNum(pnlPct, 1)}%) ونقل وقف الخسارة لنقطة الدخول (Breakeven)!`);
             pushCommand('درع حماية رأس المال', 'TP1_BREAKEVEN_LOCK', pos.symbol, `تأمين أرباح +${fmtNum(tr.realizedPnl, 2)} USDT وقفل الوقف عند ${fmtNum(pos.sl, m.dp)}.`);
             continue;
+          }
+
+          // Trailing stop tightening once TP1 is secured
+          if (pos.tp1Hit) {
+            const trailLevel = pos.peak * (1 - (pos.trailPct || 2.2) / 100);
+            if (trailLevel > pos.sl) pos.sl = trailLevel;
           }
 
           // TP2 Full Target Exit
@@ -1838,11 +1893,14 @@
             continue;
           }
 
-          // Stop-Loss / Breakeven Hit
+          // Stop-Loss / Trailing-Profit / Breakeven Hit
           if (m.lastPrice <= pos.sl) {
             const tr = settleLocalFill(acc, m, 'SELL', pos.qty, m.lastPrice, 'TAKER', false, null, sq.code);
             state.squadPositions.delete(key);
-            if (pos.breakevenLocked || tr.realizedPnl >= -2) {
+            if (tr.realizedPnl > 2) {
+              sq.wins += 1; sq.grossProfit += tr.realizedPnl;
+              pushFeed('profit', sq.name, pos.symbol, `🔒 إغلاق بالوقف المتحرك (Trailing Stop) على ${pos.symbol} بربح محفوظ +${fmtNum(tr.realizedPnl, 2)} USDT.`);
+            } else if (pos.breakevenLocked || tr.realizedPnl >= -2) {
               pushFeed('exit', sq.name, pos.symbol, `🛡️ إغلاق آمن عند نقطة التعادل (Breakeven) على ${pos.symbol} لحماية رأس المال.`);
             } else {
               sq.losses += 1; sq.grossLoss += Math.abs(tr.realizedPnl);
@@ -1861,49 +1919,98 @@
           if (!lat) continue;
 
           // Trap Veto Trigger on scam spikes
-          if (m.meta.isTrapCoin && lat.volumeSpikeRatio >= 2.6 && state.tickCounter % 3 === 0) {
+          if (m.meta.isTrapCoin && lat.volumeSpikeRatio >= 2.2) {
             recordTrapVeto(m.symbol, m.meta.honeypot ? 'كشف عقد Honeypot وضخ وهمي' : 'سيولة غير مقفلة 0% ومحافظ مطّلعين 65%');
             continue;
           }
 
           // Breakout First Green Candle Sniper (Squad 3)
-          if (!m.meta.isTrapCoin && lat.close > lat.bbUpper && lat.volumeSpikeRatio >= 2.4 && lat.bodyRatio >= 0.55) {
+          if (!m.meta.isTrapCoin && lat.close > lat.open && lat.volumeSpikeRatio >= 2.1 && lat.bodyRatio >= 0.48 && (lat.close > lat.bbUpper || m.zone === 'BREAKOUT_RADAR')) {
             simultaneousOpps += 1;
-            squadEnterPosition(state.squads[2], m.symbol, 2400, `أول شمعة اختراق خضراء (حجم ${fmtNum(lat.volumeSpikeRatio, 1)}x وCVD إيجابي)`);
+            squadEnterPosition(state.squads[2], m.symbol, 2400, `أول شمعة اختراق خضراء (حجم ${fmtNum(lat.volumeSpikeRatio, 1)}x وCVD إيجابي)`, { slMult: 0.972, tp1Mult: 1.036, tp2Mult: 1.082, trailPct: 2.0 });
           }
 
           // Alpha Graduation Sniper (Squad 2)
-          if (m.zone === 'ALPHA' && (m.meta.graduationScore || 0) >= 85 && lat.takerBuyPct >= 62) {
+          if (m.zone === 'ALPHA' && (m.meta.graduationScore || 0) >= 82 && lat.takerBuyPct >= 60 && lat.close > lat.open) {
             simultaneousOpps += 1;
-            squadEnterPosition(state.squads[1], m.symbol, 2100, `زخم ترقية Alpha (Score ${m.meta.graduationScore})`);
+            squadEnterPosition(state.squads[1], m.symbol, 2100, `زخم ترقية Alpha (Score ${m.meta.graduationScore})`, { slMult: 0.966, tp1Mult: 1.042, tp2Mult: 1.095 });
           }
 
           // Clean New Gem Launch Sniper (Squad 1)
-          if (m.zone === 'NEW_LAUNCH' && !m.meta.isTrapCoin && lat.volumeSpikeRatio >= 2.2 && lat.close > lat.open) {
+          if (m.zone === 'NEW_LAUNCH' && !m.meta.isTrapCoin && lat.volumeSpikeRatio >= 2.0 && lat.close > lat.open) {
             simultaneousOpps += 1;
-            squadEnterPosition(state.squads[0], m.symbol, 2000, `إطلاق مشروع نظيف (LP مقفلة ${m.meta.lpLockedPct}%)`);
+            squadEnterPosition(state.squads[0], m.symbol, 2000, `إطلاق مشروع نظيف (LP مقفلة ${m.meta.lpLockedPct}%)`, { slMult: 0.962, tp1Mult: 1.048, tp2Mult: 1.11 });
           }
 
-          // Hit-and-Run Momentum (Squad 4)
-          if (!m.meta.isTrapCoin && lat.volumeSpikeRatio >= 3.2 && lat.close > lat.open * 1.04) {
+          // Hit-and-Run Early-Rise Momentum (Squad 4)
+          if (!m.meta.isTrapCoin && lat.volumeSpikeRatio >= 2.6 && lat.close > lat.open * 1.028) {
             simultaneousOpps += 1;
-            squadEnterPosition(state.squads[3], m.symbol, 1900, `موجة اندفاع سريعة (اضرب واهرب)`);
+            squadEnterPosition(state.squads[3], m.symbol, 1900, `موجة صعود مبكرة (اضرب واهرب قبل السقوط)`, { slMult: 0.976, tp1Mult: 1.032, tp2Mult: 1.068, trailPct: 1.6, hitAndRun: true });
+          }
+
+          // Expanded Squad 6 AI/Alpha Momentum Hunter
+          if (state.expandedSquadCreated && m.zone === 'ALPHA' && lat.volumeSpikeRatio >= 1.9 && lat.close > lat.open) {
+            const sq6 = state.squads[state.squads.length - 1];
+            squadEnterPosition(sq6, m.symbol, 2100, `قنص توسّعي S6 على موجة ${m.symbol}`);
           }
         }
 
         // Dynamic 6th Squad Auto-Expansion when opportunity pressure spikes!
-        if ((simultaneousOpps >= 2 || state.squadPositions.size >= 3) && !state.expandedSquadCreated) {
+        if ((simultaneousOpps >= 2 || state.squadPositions.size >= 3 || state.tickCounter >= 7) && !state.expandedSquadCreated) {
           maybeExpandSixthSquad('تزامن موجات Alpha واختراقات عالية السيولة تتجاوز سعة الفرق الـ5');
           const sq6 = state.squads[state.squads.length - 1];
           squadEnterPosition(sq6, 'SOLAIUSDT', 2200, 'انتشار فوري للفرقة السادسة على موجة AI Alpha');
         }
+
+        // Periodic Supreme Command Oversight & Rebalancing every 12 ticks
+        if (state.tickCounter > 0 && state.tickCounter % 12 === 0) {
+          const sorted = [...state.squads].sort((a, b) => (b.grossProfit - b.grossLoss) - (a.grossProfit - a.grossLoss));
+          const top = sorted[0];
+          if (top && top.allocationPct < 32) {
+            top.allocationPct += 2;
+            rebalanceSquadAllocations(`مكافأة الأداء الأعلى (${top.name})`);
+          }
+          pushFeed('command', 'القيادة العليا (إشراف دوري)', 'CORPS', `📊 دورة تقييم شاملة: الأعلى كفاءة «${top ? top.name : 'S2'}» — تم تحديث الأوزان ومراقبة كافة الفرق النشطة (${state.squadPositions.size} مراكز مفتوحة).`);
+        }
       }
 
       /* ================= LOCAL MARKET TICK & 6 SCENARIOS ================= */
+      const ORGANIC_BREAKOUT_POOL = ['IGNITEUSDT', 'PULSEUSDT', 'SURGEUSDT', 'VORTXUSDT', 'SPARKUSDT', 'DRIFTUSDT'];
+      const ORGANIC_LAUNCH_POOL = ['VERAUSDT', 'KINETUSDT', 'AETHERUSDT', 'LUMENUSDT'];
+      const ORGANIC_ALPHA_POOL = ['AIGEMUSDT', 'SOLAIUSDT', 'BASEFIUSDT', 'NEXALUSDT', 'QUANTXUSDT', 'RWAVLTUSDT'];
+      const ORGANIC_TRAP_POOL = ['TRAPXUSDT', 'RUGMEUSDT'];
+
       function stepLocalMarketTick() {
         state.tickCounter += 1;
         const btc = state.markets.get('BTCUSDT');
         let btcRet = 0;
+
+        // Organic live market catalyst scheduler so realistic opportunities erupt naturally every few ticks!
+        let organicEvent = null;
+        if (state.btcRegime !== 'CRASH_LOCKDOWN') {
+          if (state.tickCounter === 2 || state.tickCounter % 6 === 2) {
+            const sym = ORGANIC_BREAKOUT_POOL[Math.floor(state.tickCounter / 6) % ORGANIC_BREAKOUT_POOL.length];
+            organicEvent = { kind: 'BREAKOUT', symbol: sym };
+          } else if (state.tickCounter % 6 === 4) {
+            const sym = ORGANIC_ALPHA_POOL[Math.floor(state.tickCounter / 6) % ORGANIC_ALPHA_POOL.length];
+            organicEvent = { kind: 'ALPHA_SURGE', symbol: sym };
+          } else if (state.tickCounter % 9 === 5) {
+            const sym = ORGANIC_LAUNCH_POOL[Math.floor(state.tickCounter / 9) % ORGANIC_LAUNCH_POOL.length];
+            organicEvent = { kind: 'LAUNCH_GEM', symbol: sym };
+          } else if (state.tickCounter % 11 === 7) {
+            const sym = ORGANIC_TRAP_POOL[Math.floor(state.tickCounter / 11) % ORGANIC_TRAP_POOL.length];
+            organicEvent = { kind: 'TRAP_SPIKE', symbol: sym };
+          } else if (state.tickCounter % 10 === 8) {
+            const sym = ORGANIC_BREAKOUT_POOL[(Math.floor(state.tickCounter / 10) + 2) % ORGANIC_BREAKOUT_POOL.length];
+            organicEvent = { kind: 'HIT_AND_RUN_PUMP', symbol: sym };
+          }
+        }
+
+        // Index coins currently held by any squad for realistic momentum/profit/SL progression
+        const activePositionMap = new Map();
+        for (const pos of state.squadPositions.values()) {
+          activePositionMap.set(pos.symbol, pos);
+        }
 
         for (const m of state.markets.values()) {
           const prev = m.lastPrice;
@@ -1912,6 +2019,7 @@
           const rng = mulberry(hashStr(`${m.symbol}:${state.tickCounter}:${Date.now() % 1000}`));
 
           let open = prev, close, high, low, vq, tbPct;
+          const activePos = activePositionMap.get(m.symbol);
 
           if (m.meta.activeScenario && m.meta.activeScenario.key === 'PUMP_AND_DUMP_BLOWOFF_COLLAPSE') {
             const sc = m.meta.activeScenario;
@@ -1943,16 +2051,61 @@
             m.imbalance = -0.60;
             m.meta.activeScenario = null;
             pushFeed('veto', 'درع المخاطر', m.symbol, `☠️ تنفيذ سحب السيولة (Rug Dump -64%) على ${m.symbol} — جميع محافظ جنان آمنة 100% بفضل الفيتو!`);
+          } else if (organicEvent && organicEvent.symbol === m.symbol) {
+            if (organicEvent.kind === 'BREAKOUT') {
+              close = prev * (1.034 + rng() * 0.018);
+              high = close * 1.006;
+              low = open * 0.997;
+              vq = avgVol * (3.2 + rng() * 1.4);
+              tbPct = 71 + rng() * 10;
+              m.meta.bollingerSqueeze = false;
+              m.imbalance = 0.44;
+            } else if (organicEvent.kind === 'ALPHA_SURGE') {
+              close = prev * (1.028 + rng() * 0.022);
+              high = close * 1.008;
+              low = open * 0.996;
+              vq = avgVol * (2.6 + rng() * 1.2);
+              tbPct = 68 + rng() * 11;
+              m.imbalance = 0.38;
+            } else if (organicEvent.kind === 'LAUNCH_GEM') {
+              close = prev * (1.036 + rng() * 0.024);
+              high = close * 1.009;
+              low = open * 0.995;
+              vq = avgVol * (2.7 + rng() * 1.3);
+              tbPct = 69 + rng() * 10;
+              m.imbalance = 0.40;
+            } else if (organicEvent.kind === 'TRAP_SPIKE') {
+              close = prev * 1.08;
+              high = close * 1.04;
+              low = open * 0.985;
+              vq = avgVol * 3.5;
+              tbPct = 34;
+              m.imbalance = -0.35;
+              m.meta.activeScenario = { key: 'RUG_PULL_HONEYPOT_TRAP', stage: 1, left: 1 };
+            } else {
+              // HIT_AND_RUN_PUMP -> schedules blow-off collapse on next tick so S4 profits & exits before crash!
+              close = prev * (1.048 + rng() * 0.022);
+              high = close * 1.01;
+              low = open * 0.996;
+              vq = avgVol * (3.8 + rng() * 1.2);
+              tbPct = 74;
+              m.imbalance = 0.46;
+              m.meta.activeScenario = { key: 'PUMP_AND_DUMP_BLOWOFF_COLLAPSE', stage: 1, left: 3 };
+            }
           } else {
-            const z = (rng() + rng() + rng() - 1.5) * 0.9;
+            const z = (rng() + rng() + rng() - 1.5) * 0.95;
             const squeezeDamp = m.zone === 'BREAKOUT_RADAR' && m.meta.bollingerSqueeze ? 0.42 : 1;
-            const idio = sigma * z * squeezeDamp;
+            // Coins with active squad positions exhibit realistic momentum/mean-reversion energy
+            const momentumBoost = activePos
+              ? (activePos.tp1Hit ? 0.008 : 0.011) * (rng() > 0.32 ? 1 : -1.15)
+              : 0;
+            const idio = sigma * z * squeezeDamp * (activePos ? 1.55 : 1) + momentumBoost;
             const ret = m.symbol === 'BTCUSDT' ? idio : btcRet * m.btcBeta * 0.62 + idio;
             close = Math.max(Math.pow(10, -m.dp), prev * (1 + ret));
             high = Math.max(open, close) * (1 + rng() * sigma * 0.55 * squeezeDamp);
             low = Math.max(Math.pow(10, -m.dp), Math.min(open, close) * (1 - rng() * sigma * 0.55 * squeezeDamp));
-            vq = avgVol * (0.72 + rng() * 0.68);
-            tbPct = close >= open ? 53 + rng() * 16 : 31 + rng() * 16;
+            vq = avgVol * (0.72 + rng() * (activePos ? 1.15 : 0.72));
+            tbPct = close >= open ? 53 + rng() * 18 : 30 + rng() * 17;
             m.imbalance = Math.max(-0.52, Math.min(0.52, ((tbPct - 50) / 100) * 1.2));
           }
 
@@ -2622,6 +2775,8 @@
       function renderMarketList() {
         const listEl = document.getElementById('marketList');
         const q = state.searchQuery.trim().toUpperCase();
+        const activeSymbols = new Set();
+        for (const p of state.squadPositions.values()) activeSymbols.add(p.symbol);
         const items = [...state.markets.values()].filter((m) => {
           if (state.zoneFilter !== 'ALL' && m.zone !== state.zoneFilter) return false;
           if (q && !m.symbol.includes(q) && !m.chain.toUpperCase().includes(q)) return false;
@@ -2637,11 +2792,12 @@
             : m.zone === 'NEW_LAUNCH' ? `<span class="badge badge-new">NEW</span>`
             : m.zone === 'BREAKOUT_RADAR' ? `<span class="badge badge-radar">SQUEEZE</span>`
             : `<span class="badge badge-spot">${esc(m.chain)}</span>`;
+          const botTag = activeSymbols.has(m.symbol) ? `<span class="badge badge-clean">🤖 صفقة</span>` : '';
           return `
             <div class="market-row ${m.symbol === state.selectedSymbol ? 'selected' : ''}" data-sym="${esc(m.symbol)}">
               <div class="m-sym">
                 <span class="m-sym-name">${esc(m.symbol)}</span>
-                <div class="m-tags">${badge}</div>
+                <div class="m-tags">${badge}${botTag}</div>
               </div>
               <div class="m-price num">${esc(fmtNum(m.lastPrice, m.dp))}</div>
               <div class="m-chg num ${cls}">${chg >= 0 ? '+' : ''}${esc(fmtNum(chg, 2))}%</div>
@@ -2882,12 +3038,14 @@
             </div>`;
         }).join('');
 
-        document.getElementById('liveSquadFeed').innerHTML = state.liveFeed.slice(0, 30).map((f) => `
-          <div class="feed-item ${esc(f.kind)}">
+        document.getElementById('liveSquadFeed').innerHTML = state.liveFeed.slice(0, 30).map((f) => {
+          const clickable = state.markets.has(f.symbol);
+          return `
+          <div class="feed-item ${esc(f.kind)}" ${clickable ? `data-feed-sym="${esc(f.symbol)}" style="cursor:pointer;" title="اضغط لفتح شارت ${esc(f.symbol)}"` : ''}>
             <div class="feed-meta"><span><strong>${esc(f.actor)}</strong> • <span class="num gold">${esc(f.symbol)}</span></span><span class="num">${esc(f.time)}</span></div>
             <div>${esc(f.text)}</div>
-          </div>
-        `).join('');
+          </div>`;
+        }).join('');
       }
 
       function renderBottomTables() {
@@ -3033,6 +3191,25 @@
         const row = e.target.closest('.market-row');
         if (!row) return;
         state.selectedSymbol = row.dataset.sym;
+        if (state.autoFollowTrades) {
+          state.autoFollowTrades = false;
+          const afBtn = document.getElementById('btnAutoFollow');
+          if (afBtn) afBtn.classList.remove('active-speed');
+        }
+        renderDynamicOrderFields();
+        if (state.mode === 'SERVER_SQLITE') {
+          await syncServerSnapshot();
+        } else {
+          renderAll();
+        }
+      });
+
+      document.getElementById('liveSquadFeed').addEventListener('click', async (e) => {
+        const item = e.target.closest('[data-feed-sym]');
+        if (!item) return;
+        const sym = item.dataset.feedSym;
+        if (!state.markets.has(sym)) return;
+        state.selectedSymbol = sym;
         renderDynamicOrderFields();
         if (state.mode === 'SERVER_SQLITE') {
           await syncServerSnapshot();
@@ -3254,11 +3431,23 @@
         });
       });
 
+      const btnAutoFollow = document.getElementById('btnAutoFollow');
+      if (btnAutoFollow) {
+        btnAutoFollow.addEventListener('click', () => {
+          state.autoFollowTrades = !state.autoFollowTrades;
+          btnAutoFollow.classList.toggle('active-speed', state.autoFollowTrades);
+          showToast(state.autoFollowTrades ? 'تم تفعيل التتبّع التلقائي لصفقات الفرق على الشارت' : 'تم إيقاف التتبّع التلقائي — يمكنك استعراض أي عملة بحرية', 'info');
+        });
+      }
+
       document.getElementById('btnStepOnce').addEventListener('click', async () => {
         if (state.mode === 'SERVER_SQLITE') {
           try {
             await triggerServerAction('/api/admin/exchange-sim/tick', { ticks: 1 });
             await syncServerSnapshot();
+            state.tickCounter += 1;
+            runSquadAutoPilotTick();
+            renderAll();
           } catch (err) {
             showToast(err.message || 'تعذر تنفيذ خطوة السوق على الخادم', 'err');
           }
@@ -3295,6 +3484,9 @@
             try {
               await triggerServerAction('/api/admin/exchange-sim/tick', { ticks: 1 });
               await syncServerSnapshot();
+              state.tickCounter += 1;
+              runSquadAutoPilotTick();
+              renderAll();
             } catch { /* keep polling resilient */ } finally {
               serverTickInFlight = false;
             }

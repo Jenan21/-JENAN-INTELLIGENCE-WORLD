@@ -21,6 +21,7 @@
 import { randomUUID } from 'node:crypto';
 import { CATALOG, DomainError } from '../core.mjs';
 import { assertSovereignSanitizedPayload } from '../security/data-sovereignty-guard.mjs';
+import { assertDarkRobotReadyForActivation } from './dark-containment-constants.mjs';
 
 const VALID_BLUEPRINTS = new Set(CATALOG.robots.map((r) => r.id));
 const get = (db, sql, ...args) => db.prepare(sql).get(...args);
@@ -369,7 +370,7 @@ export function updateRobotProfile(db, robotId, input, actor) {
 }
 
 /** Links a durable robot identity to its certified Academy profile & marks ACTIVE (still requires Owner Launch Lock for live AI). */
-export function linkAndActivateCertifiedRobot(db, { robotId, academyProfileId, intelligence = 85, skill = 85 }, actor) {
+export function linkAndActivateCertifiedRobot(db, { robotId, academyProfileId, intelligence = 85, skill = 85 }, actor, { env = process.env } = {}) {
   ensureRobotProductionEngineSchema(db);
   requireOwner(actor);
 
@@ -387,6 +388,7 @@ export function linkAndActivateCertifiedRobot(db, { robotId, academyProfileId, i
     if (!cert || cert.status !== 'CERTIFIED') {
       throw new DomainError('Valid non-expired Academy certification is mandatory before robot activation', 403);
     }
+    assertDarkRobotReadyForActivation(db, robotId, { env });
     const ts = nowIso();
     run(
       db,

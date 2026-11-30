@@ -790,6 +790,45 @@
       from { opacity: 0; transform: translateY(10px); }
       to { opacity: 1; transform: translateY(0); }
     }
+    .capital-vault-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 9px 12px;
+      margin-bottom: 10px;
+      background: linear-gradient(90deg, rgba(240,185,11,0.10), rgba(14,203,129,0.06));
+      border: 1px solid rgba(240,185,11,0.38);
+      border-radius: 7px;
+    }
+    .capital-vault-group {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+    .capital-input {
+      width: 120px;
+      padding: 5px 9px;
+      background: #0F1318;
+      border: 1px solid rgba(240,185,11,0.55);
+      border-radius: 5px;
+      color: var(--gold);
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 800;
+      direction: ltr;
+      text-align: left;
+    }
+    .capital-split-summary {
+      font-size: 11px;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
   </style>
 </head>
 <body>
@@ -1016,6 +1055,19 @@
 
     <!-- TAB 1: LIVE SNIPER SQUADS BATTLE ROOM (DEFAULT ACTIVE) -->
     <div class="ws-pane active" id="pane-squads">
+      <div class="capital-vault-bar" aria-label="صندوق تمويل واختبار الفرق التجريبي">
+        <div class="capital-vault-group">
+          <strong style="color:var(--gold);font-size:12px;">💰 صندوق رأس مال الفرق (USDT):</strong>
+          <input type="number" id="corpsCapitalInput" class="capital-input" min="100" max="10000000" step="100" value="10000" aria-label="مبلغ رأس مال الفرق بالدولار" />
+          <button class="btn btn-sm" data-capital-preset="1000" type="button">1,000$</button>
+          <button class="btn btn-sm" data-capital-preset="5000" type="button">5,000$</button>
+          <button class="btn btn-sm active-speed" data-capital-preset="10000" type="button">10,000$</button>
+          <button class="btn btn-sm" data-capital-preset="25000" type="button">25,000$</button>
+          <button class="btn btn-sm" data-capital-preset="100000" type="button">100,000$</button>
+          <button class="btn btn-gold" id="btnApplyCorpsCapital" type="button">🚀 اعتماد المبلغ وبدء اختبار الفرق</button>
+        </div>
+        <div class="capital-split-summary" id="capitalSplitSummary"></div>
+      </div>
       <div class="corps-kpis" id="corpsKpis"></div>
       <div class="battle-layout">
         <div class="squad-grid" id="squadCardsGrid"></div>
@@ -1219,6 +1271,9 @@
         accountabilityEventsCount: 0,
         expandedSquadCreated: false,
         btcRegime: 'RISK_ON',
+        corpsInitialCapital: 10000,
+        corpsPeakEquity: 10000,
+        corpsMaxDrawdownPct: 0,
       };
 
       function hashStr(s) {
@@ -1240,7 +1295,13 @@
         };
       }
 
-      function initLocalState() {
+      function initLocalState(corpsCapitalUsdt = state.corpsInitialCapital || 10000) {
+        const cleanCapital = Math.max(100, Math.min(10000000, Number(corpsCapitalUsdt) || 10000));
+        state.corpsInitialCapital = cleanCapital;
+        state.corpsPeakEquity = cleanCapital;
+        state.corpsMaxDrawdownPct = 0;
+        state.tickCounter = 0;
+        state.btcRegime = 'RISK_ON';
         state.markets.clear();
         state.accounts.clear();
         state.openOrders = [];
@@ -1305,7 +1366,7 @@
           });
         }
 
-        // Owner & 5 Sniper Squads Accounts
+        // Owner & 5 Sniper Squads Accounts — funded EXACTLY from cleanCapital (default 10,000 USDT)
         const createAcc = (id, label, ownerType, initialUsdt) => {
           state.accounts.set(id, {
             id, label, ownerType, initialUsdt,
@@ -1313,24 +1374,29 @@
             realizedPnl: 0, totalFees: 0,
           });
         };
-        createAcc('owner-practice', 'محفظة المالك التدريبية (100K USDT)', 'OWNER', 100000);
+        createAcc('owner-practice', `محفظة المالك التدريبية (${fmtCompactUsd(cleanCapital)} USDT)`, 'OWNER', cleanCapital);
 
         state.squads = [
-          { id: 'squad-new-gem-hunters', code: 'S1', name: 'فرقة قناصي الإدراجات الجديدة', strategy: 'مشاريع حقيقية نظيفة + سيولة مقفلة', allocationPct: 20, wins: 7, losses: 2, grossProfit: 1420, grossLoss: 290, status: 'ACTIVE', statusLabel: 'نشط — رصد الإدراجات' },
-          { id: 'squad-alpha-graduators', code: 'S2', name: 'فرقة ألفا والتدرّج المبكر', strategy: 'ترقية Alpha نحو العقود والفوري', allocationPct: 25, wins: 9, losses: 2, grossProfit: 2180, grossLoss: 360, status: 'ACTIVE', statusLabel: 'نشط — مسح Alpha' },
-          { id: 'squad-first-green-breakout', code: 'S3', name: 'فرقة أول شمعة خضراء', strategy: 'ضغط بولينجر + انفجار حجم > 3.5x', allocationPct: 25, wins: 11, losses: 3, grossProfit: 2650, grossLoss: 480, status: 'ACTIVE', statusLabel: 'نشط — رادار الاختراق' },
-          { id: 'squad-hit-and-run-momentum', code: 'S4', name: 'فرقة اضرب واهرب السريعة', strategy: 'جني سريع + انسحاب قبل ذيل التصريف', allocationPct: 15, wins: 8, losses: 3, grossProfit: 1390, grossLoss: 410, status: 'ACTIVE', statusLabel: 'نشط — زخم سريع' },
-          { id: 'squad-macro-spot-shield', code: 'S5', name: 'فرقة التوازن ودرع المخاطر', strategy: 'فيتو النصّابين + حماية نظام BTC', allocationPct: 15, wins: 6, losses: 1, grossProfit: 980, grossLoss: 170, status: 'ACTIVE', statusLabel: 'درع الحماية مفعّل' },
+          { id: 'squad-new-gem-hunters', code: 'S1', name: 'فرقة قناصي الإدراجات الجديدة', strategy: 'مشاريع حقيقية نظيفة + سيولة مقفلة', allocationPct: 20, wins: 0, losses: 0, grossProfit: 0, grossLoss: 0, status: 'ACTIVE', statusLabel: 'نشط — رصد الإدراجات' },
+          { id: 'squad-alpha-graduators', code: 'S2', name: 'فرقة ألفا والتدرّج المبكر', strategy: 'ترقية Alpha نحو العقود والفوري', allocationPct: 25, wins: 0, losses: 0, grossProfit: 0, grossLoss: 0, status: 'ACTIVE', statusLabel: 'نشط — مسح Alpha' },
+          { id: 'squad-first-green-breakout', code: 'S3', name: 'فرقة أول شمعة خضراء', strategy: 'ضغط بولينجر + انفجار حجم > 3.5x', allocationPct: 25, wins: 0, losses: 0, grossProfit: 0, grossLoss: 0, status: 'ACTIVE', statusLabel: 'نشط — رادار الاختراق' },
+          { id: 'squad-hit-and-run-momentum', code: 'S4', name: 'فرقة اضرب واهرب السريعة', strategy: 'جني سريع + انسحاب قبل ذيل التصريف', allocationPct: 15, wins: 0, losses: 0, grossProfit: 0, grossLoss: 0, status: 'ACTIVE', statusLabel: 'نشط — زخم سريع' },
+          { id: 'squad-macro-spot-shield', code: 'S5', name: 'فرقة التوازن ودرع المخاطر', strategy: 'احتياطي أمان + فيتو النصّابين + حماية BTC', allocationPct: 15, wins: 0, losses: 0, grossProfit: 0, grossLoss: 0, status: 'ACTIVE', statusLabel: 'درع الحماية مفعّل' },
         ];
-        for (const sq of state.squads) {
-          createAcc(sq.id, sq.name, 'SQUAD', 20000);
-        }
+        let allocatedSoFar = 0;
+        state.squads.forEach((sq, idx) => {
+          const share = idx === state.squads.length - 1
+            ? Math.round((cleanCapital - allocatedSoFar) * 100) / 100
+            : Math.round(cleanCapital * (sq.allocationPct / 100) * 100) / 100;
+          allocatedSoFar += share;
+          createAcc(sq.id, sq.name, 'SQUAD', share);
+        });
 
-        pushFeed('command', 'القيادة العليا', 'SYSTEM', 'تفعيل غرفة عمليات «جنان تداول» — 42 سوقًا جاهزًا و5 فرق قنص في وضع التدريب الورقي 100%.');
-        pushCommand('القيادة العليا', 'BOOT_VERIFICATION', 'ALL', 'تأكيد وضع PAPER_TRAINING_ONLY — صفر أموال حقيقية وصفر اتصال خارجي.');
+        pushFeed('command', 'القيادة العليا', 'SYSTEM', `💰 تم إيداع وتوزيع ${fmtNum(cleanCapital, 2)} USDT بدقة على الفرق الخمسة — بدء الاختبار الحي الصادق من الصفر!`);
+        pushCommand('القيادة العليا', 'CAPITAL_ALLOCATED', 'CORPS', `تخصيص رأس المال التجريبي (${fmtNum(cleanCapital, 2)} USDT): S1 20% (${fmtNum(cleanCapital * 0.20, 0)}$) • S2 25% (${fmtNum(cleanCapital * 0.25, 0)}$) • S3 25% (${fmtNum(cleanCapital * 0.25, 0)}$) • S4 15% (${fmtNum(cleanCapital * 0.15, 0)}$) • S5 احتياطي 15% (${fmtNum(cleanCapital * 0.15, 0)}$).`);
 
-        // Kick off one realistic initial Alpha position and Risk Shield trap scan so the dashboard starts vibrantly alive!
-        squadEnterPosition(state.squads[1], 'RWAVLTUSDT', 1800, 'دخول Alpha متدرّج (Graduation Score 91)');
+        // Kick off one proportionally-sized Alpha entry and Risk Shield trap scan so the fund goes to work immediately!
+        squadEnterPosition(state.squads[1], 'RWAVLTUSDT', null, 'دخول Alpha متدرّج (Graduation Score 91)', { riskFraction: 0.22 });
         recordTrapVeto('TRAPXUSDT', 'عقد Honeypot + ضريبة بيع 99% + إمكانية صك غير محدود');
       }
 
@@ -1741,8 +1807,14 @@
         const acc = state.accounts.get(squad.id);
         if (!m || !acc || m.meta.isTrapCoin) return false;
         const usdt = getBal(acc, 'USDT');
-        const actualBudget = Math.min(budgetUsdt, usdt.free * 0.38);
-        if (actualBudget < 250) return false;
+        const riskFraction = opts.riskFraction || 0.24;
+        const proportionalTarget = Math.max(acc.initialUsdt * riskFraction, usdt.free * 0.28);
+        const desiredBudget = Number.isFinite(budgetUsdt) && budgetUsdt > 0
+          ? Math.min(budgetUsdt, proportionalTarget)
+          : proportionalTarget;
+        const actualBudget = Math.min(desiredBudget, usdt.free * 0.36);
+        const minOrderUsdt = Math.max(15, state.corpsInitialCapital * 0.006);
+        if (actualBudget < minOrderUsdt) return false;
         const fillPrice = m.lastPrice * 1.0005;
         const qty = actualBudget / fillPrice;
         const slMult = opts.slMult || 0.968;
@@ -1762,7 +1834,7 @@
             openedTick: state.tickCounter,
             hitAndRun: Boolean(opts.hitAndRun),
           });
-          pushFeed('entry', squad.name, symbol, `قنص ${symbol} عند ${fmtNum(fillPrice, m.dp)} بمبلغ ${fmtNum(actualBudget, 0)} USDT — ${reasonAr}`);
+          pushFeed('entry', squad.name, symbol, `قنص ${symbol} عند ${fmtNum(fillPrice, m.dp)} بمبلغ ${fmtNum(actualBudget, 2)} USDT — ${reasonAr}`);
           if (state.autoFollowTrades && state.tickCounter > 0) {
             state.selectedSymbol = symbol;
             renderDynamicOrderFields();
@@ -1780,25 +1852,42 @@
       function maybeExpandSixthSquad(triggerReason) {
         if (state.expandedSquadCreated) return;
         state.expandedSquadCreated = true;
+        // Transfer 12% funding honestly from existing squads' free cash (zero phantom capital!)
+        const targetFund = Math.round(state.corpsInitialCapital * 0.12 * 100) / 100;
+        let transferred = 0;
+        const donorOrder = [...state.squads].reverse(); // draw first from Shield Reserve, then free cash
+        for (const donor of donorOrder) {
+          if (transferred >= targetFund) break;
+          const dAcc = state.accounts.get(donor.id);
+          if (!dAcc) continue;
+          const dUsdt = getBal(dAcc, 'USDT');
+          const maxTake = Math.max(0, Math.min(dUsdt.free * 0.45, targetFund - transferred));
+          const take = Math.round(maxTake * 100) / 100;
+          if (take > 1) {
+            dUsdt.free = Math.max(0, dUsdt.free - take);
+            dAcc.initialUsdt = Math.max(0, dAcc.initialUsdt - take);
+            transferred = Math.round((transferred + take) * 100) / 100;
+          }
+        }
         const sq6 = {
           id: 'squad-ai-alpha-expansion-6',
           code: 'S6',
           name: 'فرقة التوسّع السادسة — موجة Alpha AI',
           strategy: 'إنشاء تلقائي لاقتناص الزخم الفائق',
           allocationPct: 12,
-          wins: 1, losses: 0, grossProfit: 0, grossLoss: 0,
+          wins: 0, losses: 0, grossProfit: 0, grossLoss: 0,
           status: 'EXPANDED', statusLabel: 'توسّع فوري مفعّل ✨',
           isExpanded: true,
         };
         state.squads.push(sq6);
         state.accounts.set(sq6.id, {
-          id: sq6.id, label: sq6.name, ownerType: 'SQUAD', initialUsdt: 15000,
-          balances: new Map([['USDT', { free: 15000, locked: 0, avgEntry: 1 }]]),
+          id: sq6.id, label: sq6.name, ownerType: 'SQUAD', initialUsdt: transferred,
+          balances: new Map([['USDT', { free: transferred, locked: 0, avgEntry: 1 }]]),
           realizedPnl: 0, totalFees: 0,
         });
-        rebalanceSquadAllocations('إنشاء الفرقة السادسة تلقائيًا');
-        pushFeed('command', 'القيادة العليا (التوسّع التلقائي)', 'CORPS', `➕ تم إنشاء «فرقة التوسّع السادسة (S6)» تلقائيًا برأسمال تدريبي 15,000 USDT — ${triggerReason}`);
-        pushCommand('القيادة العليا', 'AUTO_SQUAD_EXPANSION', 'S6', `توسّع تلقائي لإنشاء الفرقة السادسة بسبب ارتفاع كثافة الفرص: ${triggerReason}`);
+        rebalanceSquadAllocations('تمويل الفرقة السادسة من نفس رأس المال دون زيادة وهمية');
+        pushFeed('command', 'القيادة العليا (التوسّع التلقائي)', 'CORPS', `➕ تم إنشاء «فرقة التوسّع السادسة (S6)» تلقائيًا وتحويل ${fmtNum(transferred, 2)} USDT لها من الصندوق — ${triggerReason}`);
+        pushCommand('القيادة العليا', 'AUTO_SQUAD_EXPANSION', 'S6', `توسّع تلقائي لإنشاء الفرقة السادسة بتحويل ${fmtNum(transferred, 2)} USDT من الصندوق الأصلي: ${triggerReason}`);
         populateAccountSelector();
       }
 
@@ -2992,29 +3081,39 @@
 
       function renderSquadsBattleRoom() {
         let totalEq = 0, totalNet = 0;
+        const splitChips = [];
         for (const sq of state.squads) {
           const acc = state.accounts.get(sq.id);
           if (!acc) continue;
           const e = computeAccountEquity(acc);
           totalEq += e.equity;
           totalNet += e.netPnl;
+          splitChips.push(`<span><strong class="gold">${esc(sq.code)}</strong>: <span class="num">${esc(fmtNum(acc.initialUsdt, 0))}$</span> (${esc(sq.allocationPct)}%)</span>`);
         }
+        if (totalEq > state.corpsPeakEquity) state.corpsPeakEquity = totalEq;
+        const ddPct = state.corpsPeakEquity > 0 ? ((totalEq - state.corpsPeakEquity) / state.corpsPeakEquity) * 100 : 0;
+        if (ddPct < state.corpsMaxDrawdownPct) state.corpsMaxDrawdownPct = ddPct;
+        const roiPct = state.corpsInitialCapital > 0 ? (totalNet / state.corpsInitialCapital) * 100 : 0;
+
+        const splitEl = document.getElementById('capitalSplitSummary');
+        if (splitEl) splitEl.innerHTML = splitChips.join('<span style="opacity:0.35">•</span>');
+
         document.getElementById('cntSquads').textContent = String(state.squads.length);
         document.getElementById('corpsKpis').innerHTML = `
-          <div class="kpi-box"><div class="kpi-label">إجمالي سيولة فرق القنص</div><div class="kpi-val num gold">${esc(fmtNum(totalEq, 2))} USDT</div></div>
-          <div class="kpi-box"><div class="kpi-label">صافي ربح/خسارة الفرق</div><div class="kpi-val num ${totalNet >= 0 ? 'up' : 'down'}">${totalNet >= 0 ? '+' : ''}${esc(fmtNum(totalNet, 2))} USDT</div></div>
-          <div class="kpi-box"><div class="kpi-label">الفرق النشطة (توسّع تلقائي)</div><div class="kpi-val num cyan">${esc(state.squads.length)} فرق</div></div>
-          <div class="kpi-box"><div class="kpi-label">ضربات القنص المفتوحة</div><div class="kpi-val num">${esc(state.squadPositions.size)}</div></div>
-          <div class="kpi-box"><div class="kpi-label">فخاخ نصّابين محظورة (فيتو)</div><div class="kpi-val num up">${esc(state.vetoedTrapsCount)}</div></div>
-          <div class="kpi-box"><div class="kpi-label">قرارات محاسبة وتوسّع</div><div class="kpi-val num" style="color:var(--purple);">${esc(state.commandLog.length)}</div></div>
+          <div class="kpi-box"><div class="kpi-label">رأس المال المودَع للفرق</div><div class="kpi-val num">${esc(fmtNum(state.corpsInitialCapital, 2))} USDT</div></div>
+          <div class="kpi-box"><div class="kpi-label">القيمة الحية الحالية</div><div class="kpi-val num gold">${esc(fmtNum(totalEq, 2))} USDT</div></div>
+          <div class="kpi-box"><div class="kpi-label">صافي الربح / العائد (ROI)</div><div class="kpi-val num ${totalNet >= 0 ? 'up' : 'down'}">${totalNet >= 0 ? '+' : ''}${esc(fmtNum(totalNet, 2))} (${roiPct >= 0 ? '+' : ''}${esc(fmtNum(roiPct, 2))}%)</div></div>
+          <div class="kpi-box"><div class="kpi-label">أقصى تراجع (Drawdown)</div><div class="kpi-val num ${state.corpsMaxDrawdownPct >= -2 ? 'up' : 'down'}">${esc(fmtNum(state.corpsMaxDrawdownPct, 2))}%</div></div>
+          <div class="kpi-box"><div class="kpi-label">الفرق / الصفقات المفتوحة</div><div class="kpi-val num cyan">${esc(state.squads.length)} فرق • ${esc(state.squadPositions.size)} نشطة</div></div>
+          <div class="kpi-box"><div class="kpi-label">حماية الفيتو / قرارات القيادة</div><div class="kpi-val num up">${esc(state.vetoedTrapsCount)} فيتو • <span style="color:var(--purple);">${esc(state.commandLog.length)}</span></div></div>
         `;
 
         document.getElementById('squadCardsGrid').innerHTML = state.squads.map((sq) => {
           const acc = state.accounts.get(sq.id);
           const e = acc ? computeAccountEquity(acc) : { equity: 0, netPnl: 0 };
           const totalTrades = sq.wins + sq.losses;
-          const wr = totalTrades > 0 ? (sq.wins / totalTrades) * 100 : 100;
-          const pf = sq.grossLoss > 0 ? sq.grossProfit / sq.grossLoss : (sq.grossProfit > 0 ? 4.5 : 1.0);
+          const wr = totalTrades > 0 ? (sq.wins / totalTrades) * 100 : null;
+          const pf = sq.grossLoss > 0 ? sq.grossProfit / sq.grossLoss : (sq.grossProfit > 0 ? 9.99 : null);
           const activeStrikes = [...state.squadPositions.values()].filter((p) => p.squadId === sq.id).length;
           const cardCls = sq.isExpanded ? 'expanded-squad' : sq.status === 'REHAB' ? 'rehab-squad' : '';
           const badgeCls = sq.isExpanded ? 'badge-radar' : sq.status === 'REHAB' ? 'badge-trap' : 'badge-clean';
@@ -3029,11 +3128,11 @@
               </div>
               <div class="sq-metrics">
                 <div class="sq-m"><span>التخصيص</span><span class="num gold">${esc(sq.allocationPct)}%</span></div>
-                <div class="sq-m"><span>نسبة الفوز</span><span class="num up">${esc(fmtNum(wr, 1))}%</span></div>
-                <div class="sq-m"><span>عامل الربح</span><span class="num cyan">${esc(fmtNum(pf, 2))}</span></div>
-                <div class="sq-m"><span>الرصيد الحي</span><span class="num">${esc(fmtCompactUsd(e.equity))}</span></div>
-                <div class="sq-m"><span>صافي PnL</span><span class="num ${e.netPnl >= 0 ? 'up' : 'down'}">${e.netPnl >= 0 ? '+' : ''}${esc(fmtNum(e.netPnl, 1))}</span></div>
-                <div class="sq-m"><span>ضربات نشطة</span><span class="num">${esc(activeStrikes)}</span></div>
+                <div class="sq-m"><span>نسبة الفوز</span><span class="num up">${wr === null ? '—' : esc(fmtNum(wr, 1)) + '%'}</span></div>
+                <div class="sq-m"><span>عامل الربح</span><span class="num cyan">${pf === null ? '—' : esc(fmtNum(pf, 2))}</span></div>
+                <div class="sq-m"><span>الرصيد الحي</span><span class="num">${esc(fmtNum(e.equity, 2))}$</span></div>
+                <div class="sq-m"><span>صافي PnL</span><span class="num ${e.netPnl >= 0 ? 'up' : 'down'}">${e.netPnl >= 0 ? '+' : ''}${esc(fmtNum(e.netPnl, 2))}$</span></div>
+                <div class="sq-m"><span>ضربات نشطة</span><span class="num">${esc(activeStrikes)} (${esc(totalTrades)} مغلقة)</span></div>
               </div>
             </div>`;
         }).join('');
@@ -3437,6 +3536,34 @@
           state.autoFollowTrades = !state.autoFollowTrades;
           btnAutoFollow.classList.toggle('active-speed', state.autoFollowTrades);
           showToast(state.autoFollowTrades ? 'تم تفعيل التتبّع التلقائي لصفقات الفرق على الشارت' : 'تم إيقاف التتبّع التلقائي — يمكنك استعراض أي عملة بحرية', 'info');
+        });
+      }
+
+      // Custom Corps Capital Vault Controls (e.g. 10,000 USDT live test!)
+      const capInput = document.getElementById('corpsCapitalInput');
+      const presetBtns = document.querySelectorAll('[data-capital-preset]');
+      function applyCustomCorpsCapital(rawAmount) {
+        const amt = Number(rawAmount);
+        if (!Number.isFinite(amt) || amt < 100 || amt > 10000000) {
+          showToast('يرجى إدخال مبلغ تجريبي صحيح بين 100 و 10,000,000 USDT', 'err');
+          return;
+        }
+        if (capInput) capInput.value = String(amt);
+        presetBtns.forEach((b) => b.classList.toggle('active-speed', Number(b.dataset.capitalPreset) === amt));
+        initLocalState(amt);
+        populateAccountSelector();
+        renderDynamicOrderFields();
+        renderAll();
+        showToast(`💰 تم إيداع ${fmtNum(amt, 2)} USDT وتوزيعها على الفرق الخمسة وبدء الاختبار الحي!`, 'ok');
+      }
+      presetBtns.forEach((btn) => {
+        btn.addEventListener('click', () => applyCustomCorpsCapital(btn.dataset.capitalPreset));
+      });
+      const btnApplyCap = document.getElementById('btnApplyCorpsCapital');
+      if (btnApplyCap && capInput) {
+        btnApplyCap.addEventListener('click', () => applyCustomCorpsCapital(capInput.value));
+        capInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') applyCustomCorpsCapital(capInput.value);
         });
       }
 

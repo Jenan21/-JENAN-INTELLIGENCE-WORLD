@@ -17,8 +17,8 @@
  */
 import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
-import { dirname, isAbsolute, resolve } from 'node:path';
+import { accessSync, constants as fsConstants, existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { DomainError } from '../core.mjs';
@@ -128,12 +128,166 @@ function envSecret(x, label) {
   return x;
 }
 
-function tokensFromConfig(value) {
+function firstNonEmpty(...values) {
+  for (const v of values) {
+    if (typeof v === 'string' && v.trim() !== '') return v;
+  }
+  return undefined;
+}
+
+function isExistingReadOnlyFile(path) {
+  if (!path || path === ':memory:' || !existsSync(path)) return false;
+  try {
+    accessSync(path, fsConstants.W_OK);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function openReadOnlyImmunityStore(rawPath, { production = false } = {}) {
+  if (typeof rawPath !== 'string' || !rawPath.trim()) {
+    throw new Error('Private immunity database path required');
+  }
+  const path = rawPath.trim();
+  if (production && (path === ':memory:' || !isAbsolute(path))) {
+    throw new Error('Production immunity database must have a dedicated absolute path');
+  }
+  if (path === ':memory:') {
+    throw new Error('Read-only immunity store requires an existing database file or handle');
+  }
+  const resolved = resolve(path);
+  if (resolved.split(sep).includes('public') || resolved.split(sep).includes('.next')) {
+    throw new Error('Immunity database cannot be in a public/build directory');
+  }
+  const realParent = realpathSync(dirname(resolved));
+  if (realParent.split(sep).includes('public') || realParent.split(sep).includes('.next')) {
+    throw new Error('Immunity database directory resolves into a public/build directory');
+  }
+  const st = lstatSync(resolved);
+  if (!st.isFile() || st.isSymbolicLink()) {
+    throw new Error('Immunity storage must be a non-symlink regular file');
+  }
+  if (process.platform !== 'win32' && production && (st.mode & 0o007) !== 0) {
+    throw new Error('Production immunity database must not be world-accessible');
+  }
+  const db = new DatabaseSync(resolved, { readOnly: true });
+  try {
+    db.exec('PRAGMA query_only = ON; PRAGMA busy_timeout = 5000;');
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+/**
+ * Least-privilege read-only immunity verifier for isolated engine worker pools.
+ * - Authenticates callers strictly against THIS pool's scoped world tokens.
+ * - Enforces world quarantine / circuit state read-only from immunity.sqlite (:ro).
+ * - Holds ZERO control authority secrets and rejects all immunity mutations cleanly.
+ */
+function createReadOnlyImmunityVerifier(securityDb, worlds, { now = () => Date.now() } = {}) {
+  const rejectMutation = () => {
+    throw new DomainError('Read-only immunity mode: worker pool holds zero control authority secrets', 403);
+  };
+
+  function lookupPoolWorld(token) {
+    if (typeof token !== 'string' || token.length < 32 || token.length > 512 || !/^[\x21-\x7e]+$/.test(token)) {
+      throw new DomainError('Unauthorized world', 401);
+    }
+    const matches = worlds.filter(([, secret]) => safeEqual(secret, token));
+    if (matches.length !== 1) {
+      throw new DomainError('Unauthorized world', 401);
+    }
+    return matches[0][0];
+  }
+
+  function readWorldState(world) {
+    let worldRow;
+    let credRow;
+    try {
+      worldRow = securityDb
+        .prepare('SELECT world, mode, epoch, blocked_until_ms, reason FROM immunity_worlds WHERE world = ?')
+        .get(world);
+      credRow = securityDb
+        .prepare('SELECT world, revoked, epoch FROM immunity_credentials WHERE world = ?')
+        .get(world);
+    } catch {
+      throw new DomainError('World immunity state unavailable', 503);
+    }
+    if (!worldRow) {
+      throw new DomainError('World unavailable', 503);
+    }
+    return { worldRow, credRow };
+  }
+
+  function authorize(token) {
+    const world = lookupPoolWorld(token);
+    const { worldRow, credRow } = readWorldState(world);
+    if (worldRow.mode === 'QUARANTINED' || worldRow.mode === 'VERIFYING') {
+      throw new DomainError('World quarantined', 403);
+    }
+    if (credRow && (credRow.revoked || credRow.epoch !== worldRow.epoch)) {
+      throw new DomainError('World credential revoked', 403);
+    }
+    const t = now();
+    if (worldRow.mode === 'CIRCUIT_OPEN') {
+      // Read-only worker cannot transition CIRCUIT_OPEN -> PROBING; fail closed.
+      throw new DomainError('World temporarily unavailable', 503);
+    }
+    if (worldRow.mode === 'PROBING') {
+      if (worldRow.blocked_until_ms < t) {
+        throw new DomainError('World probe expired', 503);
+      }
+    } else if (worldRow.mode !== 'ACTIVE') {
+      throw new DomainError('World unavailable', 503);
+    }
+    return { world, epoch: worldRow.epoch, mode: worldRow.mode };
+  }
+
+  function assertWorldEpoch(world, epoch) {
+    if (typeof world !== 'string' || !/^[a-z][a-z0-9_-]{1,69}$/.test(world)) {
+      throw new DomainError('Invalid world', 400);
+    }
+    if (!Number.isSafeInteger(epoch) || epoch < 1) {
+      throw new DomainError('World permission revoked', 403);
+    }
+    const { worldRow, credRow } = readWorldState(world);
+    if (
+      worldRow.epoch !== epoch ||
+      (credRow && (credRow.revoked || credRow.epoch !== epoch)) ||
+      (worldRow.mode !== 'ACTIVE' && worldRow.mode !== 'PROBING')
+    ) {
+      throw new DomainError('World permission revoked', 403);
+    }
+    if (worldRow.mode === 'PROBING' && worldRow.blocked_until_ms < now()) {
+      throw new DomainError('World probe expired', 503);
+    }
+    return true;
+  }
+
+  return Object.freeze({
+    readOnly: true,
+    authorize,
+    assertWorldEpoch,
+    enrollWorld: rejectMutation,
+    quarantine: rejectMutation,
+    recordOutcome: rejectMutation,
+    stageRecovery: rejectMutation,
+    recordRecoveryProbe: rejectMutation,
+    attestRecovery: rejectMutation,
+    approveRecovery: rejectMutation,
+    inspect: rejectMutation,
+  });
+}
+
+function tokensFromConfig(value, label = 'JENAN_WORLD_TOKENS_JSON') {
   let parsed;
   try {
     parsed = JSON.parse(value);
   } catch {
-    throw new Error('JENAN_WORLD_TOKENS_JSON must be valid JSON');
+    throw new Error(`${label} must be valid JSON`);
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Object.keys(parsed).length) {
     throw new Error('At least one world credential required for engines worker');
@@ -348,20 +502,44 @@ async function withTimeout(promise, timeoutMs) {
  * to one engine pool (`software`, `design`, `marketing`, or `all`).
  */
 export function createEnginesWorkerServer(options = {}) {
+  const runtimeEnv = options.env ?? process.env;
   const profile = resolvePoolProfile(
-    options.pool ?? process.env.JENAN_ENGINE_POOL ?? 'all',
+    options.pool ?? runtimeEnv.JENAN_ENGINE_POOL ?? 'all',
     options.enabledEngines ?? null,
   );
 
   const ownerBridgeSecretInput =
+    options.poolOwnerSecret ??
     options.ownerBridgeSecret ??
-    process.env.JENAN_ENGINES_OWNER_SECRET ??
-    process.env.JENAN_PORTAL_BRIDGE_SECRET;
+    firstNonEmpty(
+      runtimeEnv.JENAN_POOL_OWNER_SECRET,
+      runtimeEnv.JENAN_ENGINES_OWNER_SECRET,
+      runtimeEnv.JENAN_PORTAL_BRIDGE_SECRET,
+    );
   const ownerBridgeSecret = ownerBridgeSecretInput
     ? envSecret(ownerBridgeSecretInput, 'Engines owner bridge secret')
     : null;
 
-  const worlds = tokensFromConfig(options.worldTokensJSON ?? process.env.JENAN_WORLD_TOKENS_JSON ?? '{}');
+  const hasPoolTokensOption = typeof options.poolWorldTokensJSON === 'string' && options.poolWorldTokensJSON.trim() !== '';
+  const hasLegacyTokensOption = typeof options.worldTokensJSON === 'string' && options.worldTokensJSON.trim() !== '';
+  const hasPoolTokensEnv =
+    !hasPoolTokensOption &&
+    !hasLegacyTokensOption &&
+    typeof runtimeEnv.JENAN_POOL_WORLD_TOKENS_JSON === 'string' &&
+    runtimeEnv.JENAN_POOL_WORLD_TOKENS_JSON.trim() !== '';
+  const poolScopedTokens = Boolean(options.poolScopedTokens ?? (hasPoolTokensOption || hasPoolTokensEnv));
+  const rawWorldTokensJSON =
+    firstNonEmpty(
+      options.poolWorldTokensJSON,
+      options.worldTokensJSON,
+      runtimeEnv.JENAN_POOL_WORLD_TOKENS_JSON,
+      runtimeEnv.JENAN_WORLD_TOKENS_JSON,
+    ) ?? '{}';
+
+  const worlds = tokensFromConfig(
+    rawWorldTokensJSON,
+    poolScopedTokens ? 'JENAN_POOL_WORLD_TOKENS_JSON' : 'JENAN_WORLD_TOKENS_JSON',
+  );
   if (ownerBridgeSecret && worlds.some(([, token]) => safeEqual(token, ownerBridgeSecret))) {
     throw new Error('Engines owner secret must be distinct from all world credentials');
   }
@@ -369,84 +547,140 @@ export function createEnginesWorkerServer(options = {}) {
   const defaultDbPath = fileURLToPath(new URL(`../../data/engines-worker-${profile.pool}.sqlite`, import.meta.url));
   const defaultStorageRoot = fileURLToPath(new URL(`../../data/engines-worker-artifacts-${profile.pool}`, import.meta.url));
 
-  const dbPath = options.dbPath ?? process.env.JENAN_ENGINES_DB_PATH ?? defaultDbPath;
+  const dbPath = options.dbPath ?? runtimeEnv.JENAN_ENGINES_DB_PATH ?? defaultDbPath;
   const db = options.db ?? openWorkerStore(dbPath);
   ensureEngineGatewaySchema(db);
   ensurePilotTrioSchema(db);
   ensureCreativeStudioSchema(db);
 
-  const storageRoot = options.storageRoot ?? process.env.JENAN_ENGINES_STORAGE_ROOT ?? defaultStorageRoot;
+  const storageRoot = options.storageRoot ?? runtimeEnv.JENAN_ENGINES_STORAGE_ROOT ?? defaultStorageRoot;
   const creativeStorageRoot = options.creativeStorageRoot ?? resolve(storageRoot, '_creative');
-  const expectedOwnerUserId = (options.ownerUserId ?? process.env.JENAN_INTELLIGENCE_OWNER_USER_ID ?? '').trim() || null;
+  const expectedOwnerUserId = (options.ownerUserId ?? runtimeEnv.JENAN_INTELLIGENCE_OWNER_USER_ID ?? '').trim() || null;
   const artifactTtlMs = Number.isFinite(options.artifactTtlMs) ? options.artifactTtlMs : 30 * 60_000;
   const dailyQuotaOverride = options.dailyQuotaOverride;
   const maxConcurrentJobs = Math.max(
     1,
     Math.min(
       64,
-      Number(options.maxConcurrentJobs ?? process.env.JENAN_ENGINES_MAX_CONCURRENCY ?? profile.defaultMaxConcurrency) ||
+      Number(options.maxConcurrentJobs ?? runtimeEnv.JENAN_ENGINES_MAX_CONCURRENCY ?? profile.defaultMaxConcurrency) ||
         profile.defaultMaxConcurrency,
     ),
   );
   const jobTimeoutMs = Math.max(
     1_000,
-    Math.min(120_000, Number(options.jobTimeoutMs ?? process.env.JENAN_ENGINES_JOB_TIMEOUT_MS ?? 45_000) || 45_000),
+    Math.min(120_000, Number(options.jobTimeoutMs ?? runtimeEnv.JENAN_ENGINES_JOB_TIMEOUT_MS ?? 45_000) || 45_000),
   );
   const telemetry = createPoolTelemetry(profile.pool, maxConcurrentJobs);
   const executeImpl = options.executeEngineJobImpl ?? executeEngineJob;
 
   // Strip paid AI keys from worker env so isolated workers NEVER hold LLM credentials
-  const rawEnv = options.env ?? process.env;
   const workerEnv = Object.freeze({
-    NODE_ENV: rawEnv.NODE_ENV,
-    JENAN_ENCRYPTION: rawEnv.JENAN_ENCRYPTION,
-    JENAN_ENCRYPTION_KEYS: rawEnv.JENAN_ENCRYPTION_KEYS,
-    JENAN_ENCRYPTION_ACTIVE_KEY: rawEnv.JENAN_ENCRYPTION_ACTIVE_KEY,
-    JENAN_SOCIAL_LIVE_PUBLISH: rawEnv.JENAN_SOCIAL_LIVE_PUBLISH,
+    NODE_ENV: runtimeEnv.NODE_ENV,
+    JENAN_ENCRYPTION: runtimeEnv.JENAN_ENCRYPTION,
+    JENAN_ENCRYPTION_KEYS: runtimeEnv.JENAN_ENCRYPTION_KEYS,
+    JENAN_ENCRYPTION_ACTIVE_KEY: runtimeEnv.JENAN_ENCRYPTION_ACTIVE_KEY,
+    JENAN_SOCIAL_LIVE_PUBLISH: runtimeEnv.JENAN_SOCIAL_LIVE_PUBLISH,
   });
 
+  const production = runtimeEnv.NODE_ENV === 'production';
   const enforceImmunity =
     options.enforceImmunity === true ||
-    process.env.JENAN_WORLD_IMMUNITY_ENFORCE === '1' ||
-    process.env.NODE_ENV === 'production';
+    runtimeEnv.JENAN_WORLD_IMMUNITY_ENFORCE === '1' ||
+    production;
+
+  const ownerControlSecret = firstNonEmpty(
+    options.securityAuthorityConfig?.ownerSecret,
+    runtimeEnv.JENAN_IMMUNITY_OWNER_CONTROL_SECRET,
+  );
+  const monitorControlSecret = firstNonEmpty(
+    options.securityAuthorityConfig?.monitorSecret,
+    runtimeEnv.JENAN_IMMUNITY_MONITOR_CONTROL_SECRET,
+  );
+  const reviewerControlSecret = firstNonEmpty(
+    options.securityAuthorityConfig?.reviewerSecret,
+    runtimeEnv.JENAN_IMMUNITY_REVIEWER_CONTROL_SECRET,
+  );
+  const hasAnyControlSecrets = Boolean(
+    options.securityAuthorityConfig ||
+    ownerControlSecret ||
+    monitorControlSecret ||
+    reviewerControlSecret,
+  );
 
   let worldGateway = null;
   let securityDb = null;
+  let immunity = null;
+  let holdsOwnerControlSecrets = Boolean(ownerControlSecret || options.securityAuthorityConfig);
+  let useReadOnlyImmunity = false;
+
   if (enforceImmunity) {
-    const production = process.env.NODE_ENV === 'production';
-    const separatePath = options.immunityDbPath ?? process.env.JENAN_IMMUNITY_DB_PATH;
-    if (production && (!separatePath || !isAbsolute(separatePath) || separatePath === ':memory:')) {
+    const separatePath = options.immunityDbPath ?? runtimeEnv.JENAN_IMMUNITY_DB_PATH;
+    if (production && !options.immunityDb && (!separatePath || !isAbsolute(separatePath) || separatePath === ':memory:')) {
       throw new Error('Production engines worker requires dedicated absolute JENAN_IMMUNITY_DB_PATH');
     }
-    securityDb = options.immunityDb
-      ? options.immunityDb
-      : separatePath
-        ? openImmunityStore(separatePath, { production })
-        : db;
-    ensureWorldImmunitySchema(securityDb);
-    const ownerUserId = expectedOwnerUserId || 'owner';
-    const authorityConfig =
-      options.securityAuthorityConfig ??
-      (production
-        ? {
-            ownerUserId,
-            monitorId: process.env.JENAN_IMMUNITY_MONITOR_ID,
-            reviewerId: process.env.JENAN_IMMUNITY_REVIEWER_ID,
-            ownerSecret: process.env.JENAN_IMMUNITY_OWNER_CONTROL_SECRET,
-            monitorSecret: process.env.JENAN_IMMUNITY_MONITOR_CONTROL_SECRET,
-            reviewerSecret: process.env.JENAN_IMMUNITY_REVIEWER_CONTROL_SECRET,
-          }
-        : null);
-    const authority = authorityConfig ? createControlAuthority(authorityConfig) : null;
-    const immunity = createWorldImmunity(securityDb, {
-      ownerUserId,
-      authority,
-      requireVerifiedActors: production,
-    });
+    useReadOnlyImmunity =
+      !hasAnyControlSecrets &&
+      (production || poolScopedTokens || options.readOnlyImmunity === true || isExistingReadOnlyFile(separatePath));
+
+    if (useReadOnlyImmunity) {
+      securityDb = options.immunityDb
+        ? options.immunityDb
+        : separatePath
+          ? openReadOnlyImmunityStore(separatePath, { production })
+          : db;
+      immunity = createReadOnlyImmunityVerifier(securityDb, worlds);
+      holdsOwnerControlSecrets = false;
+    } else {
+      securityDb = options.immunityDb
+        ? options.immunityDb
+        : separatePath
+          ? openImmunityStore(separatePath, { production })
+          : db;
+      ensureWorldImmunitySchema(securityDb);
+      const ownerUserId = expectedOwnerUserId || 'owner';
+      const authorityConfig =
+        options.securityAuthorityConfig ??
+        (hasAnyControlSecrets
+          ? {
+              ownerUserId,
+              monitorId: runtimeEnv.JENAN_IMMUNITY_MONITOR_ID,
+              reviewerId: runtimeEnv.JENAN_IMMUNITY_REVIEWER_ID,
+              ownerSecret: ownerControlSecret,
+              monitorSecret: monitorControlSecret,
+              reviewerSecret: reviewerControlSecret,
+            }
+          : null);
+      const authority = authorityConfig ? createControlAuthority(authorityConfig) : null;
+      holdsOwnerControlSecrets = Boolean(authority);
+      immunity = createWorldImmunity(securityDb, {
+        ownerUserId,
+        authority,
+        requireVerifiedActors: production,
+      });
+      for (const [world, token] of worlds) {
+        if (!securityDb.prepare('SELECT world FROM immunity_worlds WHERE world=?').get(world)) {
+          immunity.enrollWorld(world, token, {
+            id: ownerUserId,
+            role: 'SUPER_ADMIN',
+            ...(authorityConfig ? { proof: authorityConfig.ownerSecret } : {}),
+          });
+        }
+      }
+    }
+
     let configuredPermissions;
     try {
       configuredPermissions =
-        options.worldPermissions ?? JSON.parse(process.env.JENAN_WORLD_PERMISSIONS_JSON ?? '');
+        options.poolWorldPermissions ??
+        options.worldPermissions ??
+        JSON.parse(
+          firstNonEmpty(
+            options.poolWorldPermissionsJSON,
+            options.worldPermissionsJSON,
+            runtimeEnv.JENAN_POOL_WORLD_PERMISSIONS_JSON,
+            runtimeEnv.JENAN_WORLD_PERMISSIONS_JSON,
+          ) ?? '',
+        );
     } catch {
       throw new Error('Trusted per-world permissions configuration is required for engines worker');
     }
@@ -455,16 +689,21 @@ export function createEnginesWorkerServer(options = {}) {
       maxBodyBytes: 120_000,
       maxEngineBodyBytes: MAX_ENGINE_HTTP_BODY_BYTES,
     });
-    for (const [world, token] of worlds) {
-      if (!securityDb.prepare('SELECT world FROM immunity_worlds WHERE world=?').get(world)) {
-        immunity.enrollWorld(world, token, {
-          id: ownerUserId,
-          role: 'SUPER_ADMIN',
-          ...(authorityConfig ? { proof: authorityConfig.ownerSecret } : {}),
-        });
-      }
-    }
   }
+
+  const isolation = Object.freeze({
+    mode: 'least-privilege-pool',
+    pool: profile.pool,
+    engines: [...profile.engines],
+    holdsOwnerControlSecrets,
+    holdsAiKeys: false,
+    poolScopedTokens,
+    immunityMode: !enforceImmunity
+      ? 'disabled'
+      : useReadOnlyImmunity
+        ? 'read-only-verification'
+        : 'control-authority',
+  });
 
   const assertMountedOnPool = (engine) => {
     if (typeof engine !== 'string' || !profile.engineSet.has(engine)) {
@@ -481,7 +720,7 @@ export function createEnginesWorkerServer(options = {}) {
       throw new DomainError('SUPER_ADMIN owner actor is required', 403);
     }
     const actorId = actor.id.trim();
-    if (process.env.NODE_ENV === 'production' && !expectedOwnerUserId) {
+    if (production && !expectedOwnerUserId) {
       throw new DomainError('Owner identity is not configured on production engines worker', 503);
     }
     if (expectedOwnerUserId && !safeEqual(actorId, expectedOwnerUserId)) {
@@ -548,6 +787,7 @@ export function createEnginesWorkerServer(options = {}) {
           isolatedFromIntelligenceVault: true,
           vaultRoutesExposed: false,
           aiKeysPresent: false,
+          isolation,
           artifactTtlMinutes: Math.round(artifactTtlMs / 60_000),
           telemetry: telemetry.snapshot(),
           observedAt: new Date().toISOString(),
@@ -573,7 +813,7 @@ export function createEnginesWorkerServer(options = {}) {
 
         if (req.method === 'GET' && subPath === '/metrics') {
           if (url.searchParams.get('format') === 'json') {
-            return send(res, 200, { pool: profile.pool, telemetry: telemetry.snapshot(), storage: getEngineGatewayMetrics(db) });
+            return send(res, 200, { pool: profile.pool, isolation, telemetry: telemetry.snapshot(), storage: getEngineGatewayMetrics(db) });
           }
           const body = telemetry.toPrometheus();
           res.writeHead(200, {
@@ -594,6 +834,7 @@ export function createEnginesWorkerServer(options = {}) {
             isolatedFromIntelligenceVault: true,
             vaultRoutesExposed: false,
             aiKeysPresent: false,
+            isolation,
             artifactTtlMinutes: Math.round(artifactTtlMs / 60_000),
             observedAt: new Date().toISOString(),
             telemetry: telemetry.snapshot(),
@@ -747,7 +988,7 @@ export function createEnginesWorkerServer(options = {}) {
     if (sweepTimer) clearInterval(sweepTimer);
   });
 
-  return { server, db, securityDb, storageRoot, profile, telemetry };
+  return { server, db, securityDb, immunity, isolation, storageRoot, profile, telemetry };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -762,13 +1003,20 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) {
     throw new Error('Invalid JENAN_ENGINES_PORT');
   }
-  const { server, db } = createEnginesWorkerServer({ pool: poolKey });
+  const { server, db, securityDb } = createEnginesWorkerServer({ pool: poolKey });
   const shutdown = () => {
     server.close(() => {
       try {
         db.close();
       } catch {
         // ignore
+      }
+      if (securityDb && securityDb !== db) {
+        try {
+          securityDb.close();
+        } catch {
+          // ignore
+        }
       }
       process.exit(0);
     });

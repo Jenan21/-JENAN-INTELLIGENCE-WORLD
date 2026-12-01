@@ -489,6 +489,17 @@ export function createServer(options = {}) {
     try {
       const url = new URL(req.url, 'http://localhost');
       const path = url.pathname;
+      if (req.method === 'GET' && path === '/healthz') {
+        return send(res, 200, {
+          status: 'ok',
+          service: 'jenan-sovereign-intelligence-core',
+          sovereignRelease: '3.0.0-complete-intelligence-world',
+          phase: prelaunchReadiness().phase,
+          prelaunchLock: enforcePrelaunchLock,
+          immunityEnforced: Boolean(worldGateway),
+          observedAt: new Date().toISOString(),
+        });
+      }
       if (req.method === 'GET' && path === '/') {
         if (disableLegacyOwnerAuth) return send(res, 404, { error: 'Route unavailable' });
         res.writeHead(200, {

@@ -573,13 +573,18 @@ export function createEnginesWorkerServer(options = {}) {
   const telemetry = createPoolTelemetry(profile.pool, maxConcurrentJobs);
   const executeImpl = options.executeEngineJobImpl ?? executeEngineJob;
 
-  // Strip paid AI keys from worker env so isolated workers NEVER hold LLM credentials
+  // Strip paid AI keys from worker env so isolated workers NEVER hold LLM credentials.
+  // Pool-scoped encryption keys (JENAN_POOL_ENCRYPTION*) take precedence over legacy env so
+  // isolated pools like `marketing` encrypt pool-local tokens without holding core Vault keys.
   const workerEnv = Object.freeze({
     NODE_ENV: runtimeEnv.NODE_ENV,
-    JENAN_ENCRYPTION: runtimeEnv.JENAN_ENCRYPTION,
-    JENAN_ENCRYPTION_KEYS: runtimeEnv.JENAN_ENCRYPTION_KEYS,
-    JENAN_ENCRYPTION_ACTIVE_KEY: runtimeEnv.JENAN_ENCRYPTION_ACTIVE_KEY,
+    JENAN_ENCRYPTION: firstNonEmpty(runtimeEnv.JENAN_POOL_ENCRYPTION, runtimeEnv.JENAN_ENCRYPTION),
+    JENAN_ENCRYPTION_KEYS: firstNonEmpty(runtimeEnv.JENAN_POOL_ENCRYPTION_KEYS, runtimeEnv.JENAN_ENCRYPTION_KEYS),
+    JENAN_ENCRYPTION_ACTIVE_KEY: firstNonEmpty(runtimeEnv.JENAN_POOL_ENCRYPTION_ACTIVE_KEY, runtimeEnv.JENAN_ENCRYPTION_ACTIVE_KEY),
     JENAN_SOCIAL_LIVE_PUBLISH: runtimeEnv.JENAN_SOCIAL_LIVE_PUBLISH,
+    JENAN_ROUTING_PROVIDER: runtimeEnv.JENAN_ROUTING_PROVIDER,
+    JENAN_ROUTING_PROVIDER_URL: runtimeEnv.JENAN_ROUTING_PROVIDER_URL,
+    JENAN_ROUTING_API_KEY: runtimeEnv.JENAN_ROUTING_API_KEY,
   });
 
   const production = runtimeEnv.NODE_ENV === 'production';

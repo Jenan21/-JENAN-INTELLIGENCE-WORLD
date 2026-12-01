@@ -85,19 +85,35 @@ export function hashOwnerPassword(password) {
 export function parseOwnerPasswordHash(encoded) {
   if (typeof encoded !== 'string') return null;
   const parts = encoded.trim().split('$');
-  if (parts.length !== 4 || parts[0] !== OWNER_PASSWORD_ALGORITHM) return null;
-  const match = /^N=(\d+),r=(\d+),p=(\d+)$/.exec(parts[1]);
-  if (!match) return null;
-  const N = Number(match[1]);
-  const r = Number(match[2]);
-  const p = Number(match[3]);
+  let N;
+  let r;
+  let p;
+  let saltB64;
+  let hashB64;
+  if (parts.length === 4 && parts[0] === OWNER_PASSWORD_ALGORITHM) {
+    const match = /^N=(\d+),r=(\d+),p=(\d+)$/.exec(parts[1]);
+    if (!match) return null;
+    N = Number(match[1]);
+    r = Number(match[2]);
+    p = Number(match[3]);
+    saltB64 = parts[2];
+    hashB64 = parts[3];
+  } else if (parts.length === 6 && parts[0] === OWNER_PASSWORD_ALGORITHM) {
+    N = Number(parts[1]);
+    r = Number(parts[2]);
+    p = Number(parts[3]);
+    saltB64 = parts[4];
+    hashB64 = parts[5];
+  } else {
+    return null;
+  }
   if (!Number.isInteger(N) || N < 16384 || N > 131072 || (N & (N - 1)) !== 0) return null;
   if (!Number.isInteger(r) || r < 1 || r > 32) return null;
   if (!Number.isInteger(p) || p < 1 || p > 16) return null;
-  const salt = Buffer.from(parts[2], 'base64');
-  const hash = Buffer.from(parts[3], 'base64');
+  const salt = Buffer.from(saltB64, 'base64');
+  const hash = Buffer.from(hashB64, 'base64');
   if (salt.length < 16 || salt.length > 64 || hash.length !== SCRYPT_KEYLEN) return null;
-  if (salt.toString('base64') !== parts[2] || hash.toString('base64') !== parts[3]) return null;
+  if (salt.toString('base64') !== saltB64 || hash.toString('base64') !== hashB64) return null;
   return { N, r, p, salt, hash };
 }
 

@@ -115,7 +115,14 @@ const BUNDLED_FONT_DEFS = Object.freeze([
     style: 'luxury_naskh',
     recommendedFor: ['brochure', 'menu', 'editorial', 'formal'],
     files: [],
-    systemFallback: ['C:/Windows/Fonts/majallab.ttf', 'C:/Windows/Fonts/majalla.ttf', 'C:/Windows/Fonts/tradbdo.ttf'],
+    systemFallback: [
+      'C:/Windows/Fonts/majallab.ttf',
+      'C:/Windows/Fonts/majalla.ttf',
+      'C:/Windows/Fonts/tradbdo.ttf',
+      '/usr/share/fonts/truetype/noto/NotoNaskhArabic-Bold.ttf',
+      '/usr/share/fonts/truetype/noto/NotoNaskhArabic-Regular.ttf',
+    ],
+    bundledFallback: ['Amiri-Bold.ttf', 'Amiri-Regular.ttf'],
   },
   {
     id: 'playfair_en',
@@ -207,6 +214,13 @@ function buildFontEntries({ registerNative = true } = {}) {
         ? registerFontFiles(def.family, def.systemFallback)
         : (hasAnyExistingFile(def.systemFallback) ? 1 : 0);
       source = availableCount > 0 ? 'system' : 'fallback';
+    }
+    if (availableCount === 0 && Array.isArray(def.bundledFallback) && def.bundledFallback.length > 0) {
+      const fallbackBundledPaths = def.bundledFallback.map((f) => join(FONTS_ROOT, f));
+      availableCount = registerNative
+        ? registerFontFiles(def.family, fallbackBundledPaths)
+        : (hasAnyExistingFile(fallbackBundledPaths) ? 1 : 0);
+      source = availableCount > 0 ? 'bundled_fallback' : 'fallback';
     }
     entries.push(
       Object.freeze({

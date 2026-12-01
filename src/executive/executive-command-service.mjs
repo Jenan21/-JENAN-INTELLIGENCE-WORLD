@@ -106,10 +106,16 @@ export function getMultiWorldEngineRegistry(db, { securityDb = db } = {}) {
   ensureExecutiveCommandSchema(db);
   const immunityRows = new Map();
   try {
-    const rows = all(securityDb, 'SELECT world, mode, health_status, circuit_until, last_reason, updated_at FROM immunity_worlds');
+    const rows = all(
+      securityDb,
+      'SELECT world, mode, failures, blocked_until_ms, reason, updated_at FROM immunity_worlds',
+    );
     for (const r of rows) immunityRows.set(r.world, r);
-  } catch {
-    // Immunity schema optional in isolated unit contexts
+  } catch (err) {
+    // Immunity table is optional only in isolated unit contexts without immunity schema.
+    if (!String(err?.message || '').includes('no such table')) {
+      throw err;
+    }
   }
 
   const overrideRows = new Map();
@@ -157,8 +163,10 @@ export function getMultiWorldEngineRegistry(db, { securityDb = db } = {}) {
       status,
       immunityMode,
       circuitBreakerState: circuitOpen ? 'OPEN' : quarantined ? 'QUARANTINED_LOCKED' : 'CLOSED',
+      circuitUntilMs: imm?.blocked_until_ms || 0,
+      immunityFailures: imm?.failures || 0,
       executiveEngineHold: engineHold,
-      holdReason: ov?.reason || imm?.last_reason || null,
+      holdReason: ov?.reason || imm?.reason || null,
       dailyQuota: policy.dailyQuota,
       todayJobsExecuted: jobCountsByWorld.get(worldKey) || 0,
       allowedEnginesCount: policy.allowedEngines.length,
@@ -224,7 +232,13 @@ export function setGlobalOrPoolKillSwitch(db, { scope = 'GLOBAL', engaged, reaso
   return Object.freeze({ scopeKey, engaged: Boolean(flag), reason: cleanReason });
 }
 
-export function setWorldEngineHoldOrQuarantine(db, securityDb, { world, action, reason }, actor) {
+export function setWorldEngineHoldOrQuarantine(
+  db,
+  securityDb,
+  { world, action, reason },
+  actor,
+  { immunity = null, authority = null, ownerControlProof = null, requireVerifiedActors = false } = {},
+) {
   ensureExecutiveCommandSchema(db);
   requireExecutiveOwner(actor);
   const w = String(world || '').trim();
@@ -235,15 +249,29 @@ export function setWorldEngineHoldOrQuarantine(db, securityDb, { world, action, 
   }
   const cleanReason = String(reason || 'Executive world governance directive').slice(0, 300);
 
+  let immunityQuarantined = false;
+  let immunityEnrolled = false;
   if (act === 'QUARANTINE') {
+    let enrolled = null;
     try {
-      const enrolled = get(securityDb, 'SELECT world FROM immunity_worlds WHERE world=?', w);
-      if (enrolled) {
-        const immunity = createWorldImmunity(securityDb, { ownerUserId: actor.id });
-        immunity.quarantine(w, 'SUSPECTED_COMPROMISE', cleanReason, { id: actor.id, role: 'SECURITY_MONITOR' });
+      enrolled = get(securityDb, 'SELECT world FROM immunity_worlds WHERE world=?', w);
+    } catch (err) {
+      if (!String(err?.message || '').includes('no such table')) {
+        throw err;
       }
-    } catch {
-      // Proceed with executive engine hold even if immunity table unavailable in minimal test
+    }
+    if (enrolled) {
+      immunityEnrolled = true;
+      const effectiveImmunity = immunity || createWorldImmunity(securityDb, {
+        ownerUserId: actor.id,
+        authority,
+        requireVerifiedActors,
+      });
+      const quarantineActor = ownerControlProof
+        ? { id: actor.id, role: 'SUPER_ADMIN', proof: ownerControlProof }
+        : { id: actor.id, role: 'SUPER_ADMIN' };
+      const qRes = effectiveImmunity.quarantine(w, 'OWNER_ISOLATION', cleanReason, quarantineActor);
+      immunityQuarantined = qRes?.mode === 'QUARANTINED' || qRes?.mode === 'VERIFYING';
     }
   }
 
@@ -259,8 +287,19 @@ export function setWorldEngineHoldOrQuarantine(db, securityDb, { world, action, 
     actor.id,
     nowIso(),
   );
-  appendExecutiveAudit(db, actor.id, `executive.world.${act.toLowerCase()}`, w, { reason: cleanReason });
-  return Object.freeze({ world: w, action: act, executiveEngineHold: Boolean(holdFlag), reason: cleanReason });
+  appendExecutiveAudit(db, actor.id, `executive.world.${act.toLowerCase()}`, w, {
+    reason: cleanReason,
+    immunityEnrolled,
+    immunityQuarantined,
+  });
+  return Object.freeze({
+    world: w,
+    action: act,
+    executiveEngineHold: Boolean(holdFlag),
+    immunityEnrolled,
+    immunityQuarantined,
+    reason: cleanReason,
+  });
 }
 
 export function issueExecutiveDirective(db, input, actor) {

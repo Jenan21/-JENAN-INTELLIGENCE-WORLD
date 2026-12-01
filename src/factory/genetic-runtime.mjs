@@ -134,7 +134,13 @@ export function createGeneticPilotFactory(catalog) {
   const blueprints = new Map(catalog.robots.map(r => [r.id, r]));
   function checkGene(geneId) {
     const gene = genes.get(geneId);
-    if (!gene || gene.status !== 'SPEC_ONLY' || gene.execution_permissions_granted !== false) {
+    const nonExecutableSpec =
+      gene &&
+      gene.status === 'SPEC_ONLY' &&
+      gene.execution_permissions_granted !== true &&
+      (gene.execution_permissions_granted === false ||
+        (gene.execution === 'NOT_IMPLEMENTED' && gene.operational_access === 'REQUIRES_SEPARATE_APPROVAL'));
+    if (!nonExecutableSpec) {
       throw new GeneticRuntimeError('GENE_NOT_A_VERIFIABLE_SPEC', 403);
     }
     return gene;

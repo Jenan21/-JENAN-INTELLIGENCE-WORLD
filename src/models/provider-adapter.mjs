@@ -445,3 +445,370 @@ export async function invokeModelProvider({
     latencyMs: Math.max(1, Date.now() - startedAt),
   };
 }
+
+function sanitizeToolDeclarations(tools) {
+  if (!Array.isArray(tools)) return [];
+  const out = [];
+  for (const t of tools.slice(0, 40)) {
+    if (!t || typeof t !== 'object') continue;
+    const name = typeof t.name === 'string' && /^[a-zA-Z][a-zA-Z0-9_.-]{1,63}$/.test(t.name.trim()) ? t.name.trim() : null;
+    if (!name) continue;
+    const description = typeof t.description === 'string' ? t.description.trim().slice(0, 600) : `Execute ${name}`;
+    const parameters = t.parameters && typeof t.parameters === 'object'
+      ? t.parameters
+      : { type: 'object', properties: {} };
+    out.push({ name, description, parameters });
+  }
+  return out;
+}
+
+function normalizeTurnMessages(messages) {
+  if (!Array.isArray(messages) || messages.length === 0) {
+    throw new ProviderAdapterError('INVALID_AGENT_MESSAGES', 400);
+  }
+  return messages.slice(0, 40);
+}
+
+async function invokeGeminiToolTurn({
+  apiKey,
+  modelKey,
+  systemInstruction,
+  messages,
+  tools,
+  maxOutputTokens,
+  timeoutMs,
+  fetchImpl,
+  env,
+}) {
+  const base = assertHttpsBase(
+    env.JENAN_GEMINI_API_BASE_URL,
+    'https://generativelanguage.googleapis.com/v1beta',
+  );
+  const url = `${base}/models/${encodeURIComponent(modelKey)}:generateContent`;
+  const contents = messages.map((m) => {
+    if (m.role === 'tool') {
+      return {
+        role: 'user',
+        parts: [
+          {
+            functionResponse: {
+              name: m.name,
+              response: { result: m.result ?? {} },
+            },
+          },
+        ],
+      };
+    }
+    if (m.role === 'assistant' && Array.isArray(m.toolCalls) && m.toolCalls.length > 0) {
+      const parts = [];
+      if (typeof m.content === 'string' && m.content.trim()) parts.push({ text: m.content });
+      for (const tc of m.toolCalls) {
+        parts.push({ functionCall: { name: tc.name, args: tc.arguments ?? {} } });
+      }
+      return { role: 'model', parts };
+    }
+    return {
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: String(m.content || '') }],
+    };
+  });
+  const payload = {
+    systemInstruction: { parts: [{ text: systemInstruction }] },
+    contents,
+    ...(tools.length > 0
+      ? {
+          tools: [
+            {
+              functionDeclarations: tools.map((t) => ({
+                name: t.name,
+                description: t.description,
+                parameters: t.parameters,
+              })),
+            },
+          ],
+        }
+      : {}),
+    generationConfig: {
+      temperature: 0.2,
+      maxOutputTokens,
+    },
+  };
+  let response;
+  try {
+    response = await fetchImpl(url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body: JSON.stringify(payload),
+      redirect: 'error',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch {
+    throw new ProviderAdapterError('PROVIDER_NETWORK_ERROR', 502);
+  }
+  if (!response?.ok) {
+    const status = response?.status || 502;
+    if (status === 401 || status === 403) throw new ProviderAdapterError('PROVIDER_AUTH_REJECTED', 502);
+    if (status === 429) throw new ProviderAdapterError('PROVIDER_RATE_LIMITED', 429);
+    throw new ProviderAdapterError(`PROVIDER_HTTP_${status}`, 502);
+  }
+  const data = await readBoundedJson(response);
+  const parts = Array.isArray(data?.candidates?.[0]?.content?.parts) ? data.candidates[0].content.parts : [];
+  const textParts = [];
+  const toolCalls = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const p = parts[i];
+    if (typeof p?.text === 'string' && p.text.trim()) textParts.push(p.text);
+    if (p?.functionCall && typeof p.functionCall.name === 'string') {
+      toolCalls.push({
+        id: `gemini_tc_${i + 1}`,
+        name: p.functionCall.name,
+        arguments: p.functionCall.args && typeof p.functionCall.args === 'object' ? p.functionCall.args : {},
+      });
+    }
+  }
+  const text = textParts.join('\n').trim();
+  if (!text && toolCalls.length === 0) {
+    throw new ProviderAdapterError('PROVIDER_EMPTY_RESPONSE', 502);
+  }
+  const usage = data?.usageMetadata || {};
+  const inputTokens = Number.isInteger(usage.promptTokenCount) && usage.promptTokenCount >= 0
+    ? usage.promptTokenCount
+    : estimateTokens(JSON.stringify(payload));
+  const outputTokens = Number.isInteger(usage.candidatesTokenCount) && usage.candidatesTokenCount >= 0
+    ? usage.candidatesTokenCount
+    : estimateTokens(text || JSON.stringify(toolCalls));
+  return {
+    text,
+    toolCalls,
+    inputTokens,
+    outputTokens,
+    finishReason: data?.candidates?.[0]?.finishReason || (toolCalls.length ? 'TOOL_CALL' : 'STOP'),
+  };
+}
+
+async function invokeOpenAiToolTurn({
+  apiKey,
+  modelKey,
+  systemInstruction,
+  messages,
+  tools,
+  maxOutputTokens,
+  timeoutMs,
+  fetchImpl,
+  env,
+}) {
+  const base = assertHttpsBase(env.JENAN_OPENAI_API_BASE_URL, 'https://api.openai.com/v1');
+  const url = `${base}/chat/completions`;
+  const formatted = [{ role: 'system', content: systemInstruction }];
+  for (const m of messages) {
+    if (m.role === 'tool') {
+      formatted.push({
+        role: 'tool',
+        tool_call_id: m.toolCallId || `call_${m.name}`,
+        content: JSON.stringify(m.result ?? {}),
+      });
+    } else if (m.role === 'assistant' && Array.isArray(m.toolCalls) && m.toolCalls.length > 0) {
+      formatted.push({
+        role: 'assistant',
+        content: m.content || null,
+        tool_calls: m.toolCalls.map((tc) => ({
+          id: tc.id,
+          type: 'function',
+          function: { name: tc.name, arguments: JSON.stringify(tc.arguments ?? {}) },
+        })),
+      });
+    } else {
+      formatted.push({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '') });
+    }
+  }
+  let response;
+  try {
+    response = await fetchImpl(url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json',
+        authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: modelKey,
+        temperature: 0.2,
+        max_tokens: maxOutputTokens,
+        messages: formatted,
+        ...(tools.length > 0
+          ? {
+              tools: tools.map((t) => ({
+                type: 'function',
+                function: { name: t.name, description: t.description, parameters: t.parameters },
+              })),
+            }
+          : {}),
+      }),
+      redirect: 'error',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch {
+    throw new ProviderAdapterError('PROVIDER_NETWORK_ERROR', 502);
+  }
+  if (!response?.ok) throw new ProviderAdapterError(`PROVIDER_HTTP_${response?.status || 502}`, 502);
+  const data = await readBoundedJson(response);
+  const msg = data?.choices?.[0]?.message || {};
+  const text = typeof msg.content === 'string' ? msg.content.trim() : '';
+  const toolCalls = Array.isArray(msg.tool_calls)
+    ? msg.tool_calls
+        .filter((tc) => tc?.function?.name)
+        .map((tc, idx) => {
+          let args = {};
+          try { args = JSON.parse(tc.function.arguments || '{}'); } catch { args = {}; }
+          return {
+            id: tc.id || `openai_tc_${idx + 1}`,
+            name: tc.function.name,
+            arguments: args && typeof args === 'object' ? args : {},
+          };
+        })
+    : [];
+  if (!text && toolCalls.length === 0) throw new ProviderAdapterError('PROVIDER_EMPTY_RESPONSE', 502);
+  return {
+    text,
+    toolCalls,
+    inputTokens: Number.isInteger(data?.usage?.prompt_tokens) ? data.usage.prompt_tokens : estimateTokens(JSON.stringify(formatted)),
+    outputTokens: Number.isInteger(data?.usage?.completion_tokens) ? data.usage.completion_tokens : estimateTokens(text || JSON.stringify(toolCalls)),
+    finishReason: data?.choices?.[0]?.finish_reason || (toolCalls.length ? 'tool_calls' : 'stop'),
+  };
+}
+
+async function invokeAnthropicToolTurn({
+  apiKey,
+  modelKey,
+  systemInstruction,
+  messages,
+  tools,
+  maxOutputTokens,
+  timeoutMs,
+  fetchImpl,
+  env,
+}) {
+  const base = assertHttpsBase(env.JENAN_ANTHROPIC_API_BASE_URL, 'https://api.anthropic.com/v1');
+  const url = `${base}/messages`;
+  const formatted = messages.map((m) => {
+    if (m.role === 'tool') {
+      return {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: m.toolCallId || `tool_${m.name}`, content: JSON.stringify(m.result ?? {}) }],
+      };
+    }
+    if (m.role === 'assistant' && Array.isArray(m.toolCalls) && m.toolCalls.length > 0) {
+      const blocks = [];
+      if (typeof m.content === 'string' && m.content.trim()) blocks.push({ type: 'text', text: m.content });
+      for (const tc of m.toolCalls) {
+        blocks.push({ type: 'tool_use', id: tc.id, name: tc.name, input: tc.arguments ?? {} });
+      }
+      return { role: 'assistant', content: blocks };
+    }
+    return { role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '') };
+  });
+  let response;
+  try {
+    response = await fetchImpl(url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json',
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model: modelKey,
+        max_tokens: maxOutputTokens,
+        temperature: 0.2,
+        system: systemInstruction,
+        messages: formatted,
+        ...(tools.length > 0
+          ? { tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters })) }
+          : {}),
+      }),
+      redirect: 'error',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch {
+    throw new ProviderAdapterError('PROVIDER_NETWORK_ERROR', 502);
+  }
+  if (!response?.ok) throw new ProviderAdapterError(`PROVIDER_HTTP_${response?.status || 502}`, 502);
+  const data = await readBoundedJson(response);
+  const blocks = Array.isArray(data?.content) ? data.content : [];
+  const text = blocks.filter((b) => b?.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n').trim();
+  const toolCalls = blocks
+    .filter((b) => b?.type === 'tool_use' && typeof b.name === 'string')
+    .map((b, idx) => ({
+      id: b.id || `anthropic_tc_${idx + 1}`,
+      name: b.name,
+      arguments: b.input && typeof b.input === 'object' ? b.input : {},
+    }));
+  if (!text && toolCalls.length === 0) throw new ProviderAdapterError('PROVIDER_EMPTY_RESPONSE', 502);
+  return {
+    text,
+    toolCalls,
+    inputTokens: Number.isInteger(data?.usage?.input_tokens) ? data.usage.input_tokens : estimateTokens(JSON.stringify(formatted)),
+    outputTokens: Number.isInteger(data?.usage?.output_tokens) ? data.usage.output_tokens : estimateTokens(text || JSON.stringify(toolCalls)),
+    finishReason: data?.stop_reason || (toolCalls.length ? 'tool_use' : 'end_turn'),
+  };
+}
+
+/**
+ * Multi-turn tool-calling turn invocation for sovereign agent loops.
+ * Supports Gemini `functionDeclarations`, OpenAI `tools`, and Anthropic `tools`.
+ */
+export async function invokeModelTurnWithTools({
+  provider,
+  modelKey,
+  systemInstruction,
+  messages,
+  tools = [],
+  maxOutputTokens = 1024,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  fetchImpl = globalThis.fetch,
+  env = process.env,
+}) {
+  if (!['gemini', 'openai', 'anthropic'].includes(provider)) {
+    throw new ProviderAdapterError('UNSUPPORTED_PROVIDER', 400);
+  }
+  if (typeof modelKey !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,80}$/i.test(modelKey)) {
+    throw new ProviderAdapterError('INVALID_MODEL_KEY', 400);
+  }
+  if (typeof fetchImpl !== 'function') {
+    throw new ProviderAdapterError('FETCH_UNAVAILABLE', 500);
+  }
+  const apiKey = resolveProviderApiKey(provider, env);
+  if (!apiKey) {
+    throw new ProviderAdapterError(`PROVIDER_KEY_NOT_CONFIGURED:${provider.toUpperCase()}`, 503);
+  }
+  const startedAt = Date.now();
+  const callArgs = {
+    apiKey,
+    modelKey,
+    systemInstruction: String(systemInstruction || ''),
+    messages: normalizeTurnMessages(messages),
+    tools: sanitizeToolDeclarations(tools),
+    maxOutputTokens,
+    timeoutMs: Math.min(60_000, Math.max(1000, timeoutMs)),
+    fetchImpl,
+    env,
+  };
+  let result;
+  if (provider === 'gemini') result = await invokeGeminiToolTurn(callArgs);
+  else if (provider === 'openai') result = await invokeOpenAiToolTurn(callArgs);
+  else result = await invokeAnthropicToolTurn(callArgs);
+  return {
+    ...result,
+    provider,
+    modelKey,
+    latencyMs: Math.max(1, Date.now() - startedAt),
+  };
+}

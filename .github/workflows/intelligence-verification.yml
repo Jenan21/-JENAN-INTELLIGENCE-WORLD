@@ -29,7 +29,9 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '22.16.0'
-          package-manager-cache: false
+          cache: 'npm'
+      - name: Install production & runtime dependencies
+        run: npm ci --no-audit --no-fund
       - name: Validate knowledge intake scripts
         run: |
           node --check src/knowledge/business-service-intake.mjs

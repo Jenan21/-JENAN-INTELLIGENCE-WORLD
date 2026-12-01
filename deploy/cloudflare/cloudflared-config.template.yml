@@ -1,0 +1,65 @@
+# ==============================================================================
+# JENAN SOVEREIGN INTELLIGENCE WORLD — Cloudflare Zero-Trust Tunnel Template
+# ==============================================================================
+# OPERATOR SETUP INSTRUCTIONS:
+#   1. Copy this template to `deploy/cloudflare/cloudflared-config.yml` (gitignored!).
+#   2. Replace `<CLOUDFLARE_TUNNEL_UUID>` and `<PRIVATE_DOMAIN>` with your real
+#      Cloudflare Tunnel UUID and private operational domain (NEVER commit real values).
+#   3. Place the tunnel credentials JSON (chmod 600) at
+#      `deploy/cloudflare/tunnel-credentials.json` (also gitignored!).
+#
+# MANDATORY ZERO-TRUST SECURITY POLICY (CLOUDFLARE ACCESS):
+#   - You MUST protect ALL SIX private hostnames below with a Cloudflare Zero Trust
+#     Access Application enforcing a **Service Auth — Service Token** policy
+#     (`CF-Access-Client-Id` + `CF-Access-Client-Secret`).
+#   - Do NOT enable public browser login or bypass rules on any of these 6 hostnames.
+#   - Only server-to-server BFF calls from Business World (Vercel Production) carrying
+#     the Cloudflare Access Service Token AND the scoped Bearer secret may reach them.
+#   - Keep host firewall inbound TCP/UDP ports CLOSED (0 open inbound ports; outbound
+#     443/7844 QUIC/HTTPS only).
+# ==============================================================================
+
+tunnel: <CLOUDFLARE_TUNNEL_UUID>
+credentials-file: /etc/cloudflared/credentials.json
+
+# Fail-closed loopback ingress mapping strictly to local 127.0.0.1 services
+ingress:
+  # 1. Sovereign Intelligence Command Core (Control Plane + Vault + Immunity RW)
+  - hostname: intel-core.<PRIVATE_DOMAIN>
+    service: http://127.0.0.1:4317
+    originRequest:
+      noTLSVerify: false
+      connectTimeout: 5s
+
+  # 2. Bulkhead Engine Pool 1 — Software (PDF / Sheets / Docs / Files / Clean)
+  - hostname: pool-software.<PRIVATE_DOMAIN>
+    service: http://127.0.0.1:4321
+    originRequest:
+      connectTimeout: 5s
+
+  # 3. Bulkhead Engine Pool 2 — Design, Brand & Official Docs (300 DPI)
+  - hostname: pool-design.<PRIVATE_DOMAIN>
+    service: http://127.0.0.1:4322
+    originRequest:
+      connectTimeout: 5s
+
+  # 4. Bulkhead Engine Pool 3 — Marketing, Social & Web
+  - hostname: pool-marketing.<PRIVATE_DOMAIN>
+    service: http://127.0.0.1:4323
+    originRequest:
+      connectTimeout: 5s
+
+  # 5. Bulkhead Engine Pool 4 — Business Analysis & Diagnostics (13 Engines)
+  - hostname: pool-analysis.<PRIVATE_DOMAIN>
+    service: http://127.0.0.1:4324
+    originRequest:
+      connectTimeout: 5s
+
+  # 6. Bulkhead Engine Pool 5 — Spatial Maps & Location Intelligence (4 Engines)
+  - hostname: pool-spatial.<PRIVATE_DOMAIN>
+    service: http://127.0.0.1:4325
+    originRequest:
+      connectTimeout: 5s
+
+  # Mandatory Fail-Closed Catch-All (deny every unmapped hostname/path)
+  - service: http_status:404

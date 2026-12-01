@@ -1,0 +1,15 @@
+# Prevent local secrets, runtime SQLite databases, tunnel credentials, and dev/test artifacts
+# from ever entering the Docker build context.
+.git
+.github
+.DS_Store
+node_modules
+data/
+coverage/
+tests/
+docs/
+*.log
+.env
+.env.*
+deploy/cloudflare/cloudflared-config.yml
+deploy/cloudflare/*.json

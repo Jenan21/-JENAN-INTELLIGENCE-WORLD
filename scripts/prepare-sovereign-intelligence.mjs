@@ -15,7 +15,7 @@
  *   - Idempotent: safe to re-run without duplicating rows or overwriting existing keys.
  */
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { openStore } from '../src/core.mjs';
@@ -70,7 +70,167 @@ const FULL_WORLD_PERMISSIONS = Object.freeze({
   }),
 });
 
+export const POOL_LEAST_PRIVILEGE_SPECS = Object.freeze([
+  Object.freeze({
+    pool: 'software',
+    portEnv: 'JENAN_ENGINES_SOFTWARE_PORT',
+    defaultPort: 4321,
+    ownerSecretEnv: 'JENAN_SOFTWARE_POOL_OWNER_SECRET',
+    worldTokensEnv: 'JENAN_SOFTWARE_POOL_WORLD_TOKENS_JSON',
+    worldPermissionsEnv: 'JENAN_SOFTWARE_POOL_WORLD_PERMISSIONS_JSON',
+    authorizedWorlds: Object.freeze(['software', 'business', 'stores']),
+  }),
+  Object.freeze({
+    pool: 'design',
+    portEnv: 'JENAN_ENGINES_DESIGN_PORT',
+    defaultPort: 4322,
+    ownerSecretEnv: 'JENAN_DESIGN_POOL_OWNER_SECRET',
+    worldTokensEnv: 'JENAN_DESIGN_POOL_WORLD_TOKENS_JSON',
+    worldPermissionsEnv: 'JENAN_DESIGN_POOL_WORLD_PERMISSIONS_JSON',
+    authorizedWorlds: Object.freeze(['business', 'marketing', 'stores', 'academy', 'programs']),
+  }),
+  Object.freeze({
+    pool: 'marketing',
+    portEnv: 'JENAN_ENGINES_MARKETING_PORT',
+    defaultPort: 4323,
+    ownerSecretEnv: 'JENAN_MARKETING_POOL_OWNER_SECRET',
+    worldTokensEnv: 'JENAN_MARKETING_POOL_WORLD_TOKENS_JSON',
+    worldPermissionsEnv: 'JENAN_MARKETING_POOL_WORLD_PERMISSIONS_JSON',
+    authorizedWorlds: Object.freeze(['marketing', 'business', 'stores']),
+  }),
+  Object.freeze({
+    pool: 'business-analysis',
+    portEnv: 'JENAN_ENGINES_BUSINESS_ANALYSIS_PORT',
+    defaultPort: 4324,
+    ownerSecretEnv: 'JENAN_BUSINESS_ANALYSIS_POOL_OWNER_SECRET',
+    worldTokensEnv: 'JENAN_BUSINESS_ANALYSIS_POOL_WORLD_TOKENS_JSON',
+    worldPermissionsEnv: 'JENAN_BUSINESS_ANALYSIS_POOL_WORLD_PERMISSIONS_JSON',
+    authorizedWorlds: Object.freeze(['business', 'market', 'programs']),
+  }),
+  Object.freeze({
+    pool: 'spatial-maps',
+    portEnv: 'JENAN_ENGINES_SPATIAL_MAPS_PORT',
+    defaultPort: 4325,
+    ownerSecretEnv: 'JENAN_SPATIAL_MAPS_POOL_OWNER_SECRET',
+    worldTokensEnv: 'JENAN_SPATIAL_MAPS_POOL_WORLD_TOKENS_JSON',
+    worldPermissionsEnv: 'JENAN_SPATIAL_MAPS_POOL_WORLD_PERMISSIONS_JSON',
+    authorizedWorlds: Object.freeze(['business', 'market', 'jobs', 'stores']),
+  }),
+]);
+
+const CORE_SECRET_KEYS = Object.freeze([
+  'JENAN_OWNER_SECRET',
+  'JENAN_REVIEWER_SECRET',
+  'JENAN_PORTAL_BRIDGE_SECRET',
+  'JENAN_ENGINES_OWNER_SECRET',
+  'JENAN_IMMUNITY_OWNER_CONTROL_SECRET',
+  'JENAN_IMMUNITY_MONITOR_CONTROL_SECRET',
+  'JENAN_IMMUNITY_REVIEWER_CONTROL_SECRET',
+]);
+
 const randHex = (bytes = 32) => randomBytes(bytes).toString('hex');
+
+function uniqueRandHex(usedSecrets, bytes = 32) {
+  let candidate = randHex(bytes);
+  while (usedSecrets.has(candidate)) {
+    candidate = randHex(bytes);
+  }
+  usedSecrets.add(candidate);
+  return candidate;
+}
+
+function collectKnownSecrets(env) {
+  const used = new Set();
+  const record = (val) => {
+    if (typeof val === 'string' && val.trim() !== '') used.add(val.trim());
+  };
+  for (const key of CORE_SECRET_KEYS) record(env[key]);
+  const recordJsonValues = (raw) => {
+    if (typeof raw !== 'string' || !raw.trim()) return;
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const v of Object.values(parsed)) record(v);
+      }
+    } catch {
+      // ignore malformed JSON during collection; strict validation runs afterwards
+    }
+  };
+  recordJsonValues(env.JENAN_WORLD_TOKENS_JSON);
+  for (const spec of POOL_LEAST_PRIVILEGE_SPECS) {
+    record(env[spec.ownerSecretEnv]);
+    recordJsonValues(env[spec.worldTokensEnv]);
+  }
+  return used;
+}
+
+function generatePoolWorldTokens(authorizedWorlds, usedSecrets) {
+  const tokens = {};
+  for (const world of authorizedWorlds) {
+    tokens[world] = uniqueRandHex(usedSecrets, 32);
+  }
+  return tokens;
+}
+
+export function validatePoolLeastPrivilegeEnv(env) {
+  const seen = new Map();
+  const register = (label, value) => {
+    if (typeof value !== 'string' || value.length < 48 || !/^[!-~]+$/.test(value) || /replace-with|example/i.test(value)) {
+      throw new Error(`Invalid least-privilege pool credential for ${label}`);
+    }
+    if (seen.has(value)) {
+      throw new Error(`Duplicate credential detected: ${label} collides with ${seen.get(value)}`);
+    }
+    seen.set(value, label);
+  };
+
+  for (const key of CORE_SECRET_KEYS) {
+    if (typeof env[key] === 'string' && env[key].trim() !== '') {
+      seen.set(env[key].trim(), key);
+    }
+  }
+  if (typeof env.JENAN_WORLD_TOKENS_JSON === 'string' && env.JENAN_WORLD_TOKENS_JSON.trim() !== '') {
+    const coreWorldTokens = JSON.parse(env.JENAN_WORLD_TOKENS_JSON);
+    for (const [world, token] of Object.entries(coreWorldTokens)) {
+      seen.set(token, `JENAN_WORLD_TOKENS_JSON:${world}`);
+    }
+  }
+
+  let totalPoolWorldTokens = 0;
+  for (const spec of POOL_LEAST_PRIVILEGE_SPECS) {
+    register(spec.ownerSecretEnv, env[spec.ownerSecretEnv]);
+    let parsedTokens;
+    try {
+      parsedTokens = JSON.parse(env[spec.worldTokensEnv] ?? '');
+    } catch {
+      throw new Error(`${spec.worldTokensEnv} must be valid JSON`);
+    }
+    if (!parsedTokens || typeof parsedTokens !== 'object' || Array.isArray(parsedTokens)) {
+      throw new Error(`${spec.worldTokensEnv} must be a JSON object`);
+    }
+    const keys = Object.keys(parsedTokens);
+    const allowedSet = new Set(spec.authorizedWorlds);
+    for (const world of keys) {
+      if (!allowedSet.has(world)) {
+        throw new Error(`${spec.worldTokensEnv} grants unauthorized world '${world}' for pool '${spec.pool}'`);
+      }
+      register(`${spec.worldTokensEnv}:${world}`, parsedTokens[world]);
+      totalPoolWorldTokens += 1;
+    }
+    for (const reqWorld of spec.authorizedWorlds) {
+      if (!(reqWorld in parsedTokens)) {
+        throw new Error(`${spec.worldTokensEnv} is missing authorized world '${reqWorld}' for pool '${spec.pool}'`);
+      }
+    }
+  }
+
+  return Object.freeze({
+    poolsConfigured: POOL_LEAST_PRIVILEGE_SPECS.length,
+    totalPoolOwnerSecrets: POOL_LEAST_PRIVILEGE_SPECS.length,
+    totalPoolWorldTokens,
+    distinctCredentialsVerified: true,
+  });
+}
 
 export function parseEnvFile(content) {
   const env = {};
@@ -100,8 +260,42 @@ export function generateSovereignLocalEnv({
   const absRoot = resolve(repoRoot);
   const absEnv = resolve(envPath);
   if (existsSync(absEnv) && !forceRotate) {
-    const parsed = parseEnvFile(readFileSync(absEnv, 'utf8'));
-    return { envPath: absEnv, env: parsed, created: false };
+    const rawContent = readFileSync(absEnv, 'utf8');
+    const parsed = parseEnvFile(rawContent);
+    const usedSecrets = collectKnownSecrets(parsed);
+    const missingEntries = [];
+
+    for (const spec of POOL_LEAST_PRIVILEGE_SPECS) {
+      if (!parsed[spec.ownerSecretEnv]) {
+        const secret = uniqueRandHex(usedSecrets, 32);
+        parsed[spec.ownerSecretEnv] = secret;
+        missingEntries.push([spec.ownerSecretEnv, secret]);
+      }
+      if (!parsed[spec.worldTokensEnv]) {
+        const poolTokensJson = JSON.stringify(generatePoolWorldTokens(spec.authorizedWorlds, usedSecrets));
+        parsed[spec.worldTokensEnv] = poolTokensJson;
+        missingEntries.push([spec.worldTokensEnv, poolTokensJson]);
+      }
+    }
+
+    if (missingEntries.length > 0) {
+      const prefix = rawContent.length > 0 && !rawContent.endsWith('\n') ? '\n' : '';
+      const backfillBlock = [
+        '',
+        '# 6b. Per-Pool Least-Privilege Credentials (backfilled cleanly without rotating existing secrets)',
+        ...missingEntries.map(([k, v]) => `${k}=${v}`),
+        '',
+      ].join('\n');
+      writeFileSync(absEnv, rawContent + prefix + backfillBlock, { encoding: 'utf8', mode: 0o600 });
+      chmodSync(absEnv, 0o600);
+    }
+
+    return {
+      envPath: absEnv,
+      env: parsed,
+      created: false,
+      backfilledKeys: missingEntries.map(([k]) => k),
+    };
   }
 
   const factoryDbPath = resolve(absRoot, 'data', 'factory', 'jenan-intelligence.sqlite');
@@ -111,9 +305,10 @@ export function generateSovereignLocalEnv({
   mkdirSync(dirname(immunityDbPath), { recursive: true });
   mkdirSync(backupStageDir, { recursive: true });
 
+  const usedSecrets = new Set();
   const worldTokens = {};
   for (const world of Object.keys(FULL_WORLD_PERMISSIONS)) {
-    worldTokens[world] = randHex(32); // 64 printable ASCII hex chars (distinct per world)
+    worldTokens[world] = uniqueRandHex(usedSecrets, 32); // 64 printable ASCII hex chars (distinct per world)
   }
 
   const encryptionKeys = {
@@ -135,13 +330,13 @@ export function generateSovereignLocalEnv({
     JENAN_INTELLIGENCE_OWNER_USER_ID: 'owner-sovereign',
     JENAN_IMMUNITY_MONITOR_ID: 'monitor-sovereign',
     JENAN_IMMUNITY_REVIEWER_ID: 'reviewer-sovereign',
-    JENAN_OWNER_SECRET: randHex(32),
-    JENAN_REVIEWER_SECRET: randHex(32),
-    JENAN_PORTAL_BRIDGE_SECRET: randHex(32),
-    JENAN_ENGINES_OWNER_SECRET: randHex(32),
-    JENAN_IMMUNITY_OWNER_CONTROL_SECRET: randHex(32),
-    JENAN_IMMUNITY_MONITOR_CONTROL_SECRET: randHex(32),
-    JENAN_IMMUNITY_REVIEWER_CONTROL_SECRET: randHex(32),
+    JENAN_OWNER_SECRET: uniqueRandHex(usedSecrets, 32),
+    JENAN_REVIEWER_SECRET: uniqueRandHex(usedSecrets, 32),
+    JENAN_PORTAL_BRIDGE_SECRET: uniqueRandHex(usedSecrets, 32),
+    JENAN_ENGINES_OWNER_SECRET: uniqueRandHex(usedSecrets, 32),
+    JENAN_IMMUNITY_OWNER_CONTROL_SECRET: uniqueRandHex(usedSecrets, 32),
+    JENAN_IMMUNITY_MONITOR_CONTROL_SECRET: uniqueRandHex(usedSecrets, 32),
+    JENAN_IMMUNITY_REVIEWER_CONTROL_SECRET: uniqueRandHex(usedSecrets, 32),
     JENAN_WORLD_TOKENS_JSON: JSON.stringify(worldTokens),
     JENAN_WORLD_PERMISSIONS_JSON: JSON.stringify(FULL_WORLD_PERMISSIONS),
     JENAN_ENCRYPTION: 'on',
@@ -153,6 +348,13 @@ export function generateSovereignLocalEnv({
     JENAN_ENGINES_MARKETING_PORT: '4323',
     JENAN_ENGINES_BUSINESS_ANALYSIS_PORT: '4324',
     JENAN_ENGINES_SPATIAL_MAPS_PORT: '4325',
+    // === Per-Pool Least-Privilege Isolation Credentials (5 Bulkhead Pools) ===
+    ...Object.fromEntries(
+      POOL_LEAST_PRIVILEGE_SPECS.flatMap((spec) => [
+        [spec.ownerSecretEnv, uniqueRandHex(usedSecrets, 32)],
+        [spec.worldTokensEnv, JSON.stringify(generatePoolWorldTokens(spec.authorizedWorlds, usedSecrets))],
+      ]),
+    ),
     // === STOP LINE: AI MODEL PROVIDER KEYS (LEFT EMPTY UNTIL OWNER INPUT) ===
     JENAN_GEMINI_API_KEY: '',
     JENAN_OPENAI_API_KEY: '',
@@ -208,6 +410,12 @@ export function generateSovereignLocalEnv({
     `JENAN_ENGINES_BUSINESS_ANALYSIS_PORT=${envMap.JENAN_ENGINES_BUSINESS_ANALYSIS_PORT}`,
     `JENAN_ENGINES_SPATIAL_MAPS_PORT=${envMap.JENAN_ENGINES_SPATIAL_MAPS_PORT}`,
     '',
+    '# 6b. Per-Pool Least-Privilege Credentials (distinct owner secret & authorized-world tokens per pool)',
+    ...POOL_LEAST_PRIVILEGE_SPECS.flatMap((spec) => [
+      `${spec.ownerSecretEnv}=${envMap[spec.ownerSecretEnv]}`,
+      `${spec.worldTokensEnv}=${envMap[spec.worldTokensEnv]}`,
+    ]),
+    '',
     '# ==============================================================================',
     '# 7. STOP LINE — ENTER YOUR AI PROVIDER KEYS BELOW ONLY WHEN READY TO GO LIVE',
     '# ==============================================================================',
@@ -219,7 +427,7 @@ export function generateSovereignLocalEnv({
 
   mkdirSync(dirname(absEnv), { recursive: true });
   writeFileSync(absEnv, lines.join('\n'), { encoding: 'utf8', mode: 0o600 });
-  return { envPath: absEnv, env: envMap, created: true };
+  return { envPath: absEnv, env: envMap, created: true, backfilledKeys: [] };
 }
 
 export function prepareSovereignIntelligence({
@@ -227,18 +435,19 @@ export function prepareSovereignIntelligence({
   envPath = resolve(repoRoot, '.env.sovereign.local'),
   forceRotate = false,
 } = {}) {
-  const { envPath: finalEnvPath, env, created: envCreated } = generateSovereignLocalEnv({
+  const { envPath: finalEnvPath, env, created: envCreated, backfilledKeys } = generateSovereignLocalEnv({
     repoRoot,
     envPath,
     forceRotate,
   });
 
-  // 1. Run strict 16-point secret & production environment audit (never logs secrets!)
+  // 1. Run strict 16-point secret & production environment audit + per-pool least-privilege validation (never logs secrets!)
   const envAudit = auditProductionEnvironment(env);
   if (!envAudit.ok) {
     const failedChecks = envAudit.checks.filter((c) => !c.ok);
     throw new Error(`Pre-AI production environment audit failed: ${JSON.stringify(failedChecks)}`);
   }
+  const poolCredentialAudit = validatePoolLeastPrivilegeEnv(env);
 
   // 2. Inject encryption env strictly for this bootstrap process without printing keys
   const prevEnv = {
@@ -365,6 +574,13 @@ export function prepareSovereignIntelligence({
       envFile: finalEnvPath,
       envFileCreated: envCreated,
       secretInjectionAudit: { passed: envAudit.passed, total: envAudit.total, ok: envAudit.ok },
+      poolLeastPrivilege: {
+        ...poolCredentialAudit,
+        backfilledKeysCount: backfilledKeys.length,
+        authorizedWorldsByPool: Object.fromEntries(
+          POOL_LEAST_PRIVILEGE_SPECS.map((s) => [s.pool, [...s.authorizedWorlds]]),
+        ),
+      },
       databases: {
         factoryDbPath: env.JENAN_DB_PATH,
         immunityDbPath: env.JENAN_IMMUNITY_DB_PATH,

@@ -17,7 +17,7 @@ export const SPATIAL_MAPS_CATALOG = Object.freeze({
     titleEn: 'Spatial Site Suitability & Ranking Engine',
     deterministic: true,
     producesArtifacts: false,
-    operations: Object.freeze(['evaluate', 'compareSites', 'screenConstraints']),
+    operations: Object.freeze(['evaluate', 'compareSites', 'screenConstraints', 'scoreCatchmentProfile']),
     runner: runSiteSuitability,
   }),
   'spatial-routing': Object.freeze({
@@ -50,7 +50,7 @@ export const SPATIAL_MAPS_CATALOG = Object.freeze({
     titleEn: 'Jenan Map Layers Governance Engine',
     deterministic: true,
     producesArtifacts: false,
-    operations: Object.freeze(['catalogLayers', 'normalizeFeatures']),
+    operations: Object.freeze(['catalogLayers', 'normalizeFeatures', 'assessCoverageReadiness']),
     runner: runMapLayers,
   }),
 });

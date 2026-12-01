@@ -640,9 +640,41 @@ function parseClockMinutes(hhmm) {
   return Number(m[1]) * 60 + Number(m[2]);
 }
 
+function resolveZonedClockParts(date, rawTimeZone) {
+  const candidate = typeof rawTimeZone === 'string' && rawTimeZone.trim() ? rawTimeZone.trim() : 'Asia/Riyadh';
+  let formatter;
+  try {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: candidate,
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+  } catch {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Riyadh',
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+  }
+  const partMap = Object.fromEntries(formatter.formatToParts(date).map((p) => [p.type, p.value]));
+  const weekday = partMap.weekday;
+  const rawHour = Number(partMap.hour);
+  const hour = rawHour === 24 ? 0 : rawHour;
+  const minute = Number(partMap.minute);
+  return {
+    isWeekend: weekday === 'Fri' || weekday === 'Sat',
+    nowMinutes: hour * 60 + minute,
+  };
+}
+
 export function evaluateDeviceLock(policy, usageMinutesToday = 0, nowIsoInput = null) {
   if (!policy || typeof policy !== 'object') throw new DomainError('policy is required', 400);
   const nowDate = nowIsoInput ? new Date(nowIsoInput) : new Date();
+  if (Number.isNaN(nowDate.getTime())) throw new DomainError('Invalid nowIso timestamp', 400);
   const emergencyAllowed = Array.isArray(policy.emergencyAllowlist) ? policy.emergencyAllowlist : ['SOS', 'ولي الأمر', '911', '999', '997'];
   const bonus = Math.max(0, Number(policy.bonusMinutesGrantedToday) || 0);
   const limitMin = Math.max(1, Number(policy.dailyUsageLimitMinutes) || 420);
@@ -661,10 +693,8 @@ export function evaluateDeviceLock(policy, usageMinutesToday = 0, nowIsoInput = 
     };
   }
 
-  const day = nowDate.getDay();
-  const isWeekend = day === 5 || day === 6;
+  const { isWeekend, nowMinutes } = resolveZonedClockParts(nowDate, policy.timezone || 'Asia/Riyadh');
   const curfew = isWeekend ? policy.weekendCurfew : policy.weekdayCurfew;
-  const nowMinutes = nowDate.getHours() * 60 + nowDate.getMinutes();
 
   if (curfew?.enabled) {
     const start = parseClockMinutes(curfew.lockAtTime);
@@ -741,7 +771,13 @@ export function evaluateGeofence({ latitude, longitude, batteryPercent = 100, sa
       break;
     }
   }
-  const bat = Math.max(0, Math.min(100, Math.round(Number(batteryPercent))));
+  const hasValidBattery =
+    batteryPercent !== null &&
+    batteryPercent !== undefined &&
+    batteryPercent !== '' &&
+    typeof batteryPercent !== 'boolean' &&
+    Number.isFinite(Number(batteryPercent));
+  const bat = hasValidBattery ? Math.max(0, Math.min(100, Math.round(Number(batteryPercent)))) : 100;
   return {
     insideSafeZoneId: matched?.id ?? null,
     insideSafeZoneName: matched?.name ?? null,

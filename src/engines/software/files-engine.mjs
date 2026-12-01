@@ -16,7 +16,7 @@ import { DomainError } from '../../core.mjs';
 import { assertSafeRelativePath, assertSafeZipArchive } from '../zip-guard.mjs';
 
 const ALLOWED_IMAGE_FORMATS = new Set(['png', 'jpeg', 'webp', 'avif', 'tiff']);
-const RLO_SPOOF_RE = /[\u202A-\u202E\u2066-\u2069]/;
+const RLO_SPOOF_RE = /[\u202A-\u202E\u2066-\u2069]/g;
 const EXECUTABLE_EXTS = new Set(['.exe', '.bat', '.cmd', '.ps1', '.vbs', '.msi', '.scr', '.com', '.apk', '.sh']);
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 const sha512 = (buf) => createHash('sha512').update(buf).digest('hex');
@@ -108,7 +108,12 @@ export async function convertImage({
     throw new DomainError(`Unsupported image target format: ${targetFormat}`, 400);
   }
   const srcBuf = toBuffer(image);
-  const srcMeta = await sharp(srcBuf).metadata();
+  let srcMeta;
+  try {
+    srcMeta = await sharp(srcBuf).metadata();
+  } catch {
+    throw new DomainError('Invalid or unsupported image binary', 400);
+  }
   if (!srcMeta.width || !srcMeta.height || srcMeta.width * srcMeta.height > 50_000_000) {
     throw new DomainError('Invalid or oversized image input', 400);
   }
@@ -130,8 +135,15 @@ export async function convertImage({
   else if (fmt === 'avif') pipeline = pipeline.avif({ quality: Math.min(q, 85) });
   else if (fmt === 'tiff') pipeline = pipeline.tiff({ quality: q });
 
-  const outBuf = await pipeline.toBuffer();
-  const outMeta = await sharp(outBuf).metadata();
+  let outBuf;
+  let outMeta;
+  try {
+    outBuf = await pipeline.toBuffer();
+    outMeta = await sharp(outBuf).metadata();
+  } catch (err) {
+    if (err instanceof DomainError) throw err;
+    throw new DomainError('Invalid or unsupported image binary', 400);
+  }
   const savedBytes = Math.max(0, srcBuf.length - outBuf.length);
   return {
     bytes: outBuf,
@@ -225,8 +237,8 @@ export function inspectFileIntegrity({ declaredName, dataBase64, headBase64, byt
   const fullBuf = hasFullPayload ? toBuffer(bytes ?? dataBase64) : null;
   const headBuf = fullBuf ? fullBuf.subarray(0, 16) : (typeof headBase64 === 'string' && headBase64.length > 0 ? toBuffer(headBase64) : Buffer.alloc(0));
 
-  const hasRlo = RLO_SPOOF_RE.test(declaredName);
   const cleanName = declaredName.replace(RLO_SPOOF_RE, '');
+  const hasRlo = cleanName !== declaredName;
   const declaredExtension = path.extname(cleanName).toLowerCase();
 
   let detectedRealType = 'unknown';

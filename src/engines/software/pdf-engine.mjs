@@ -261,14 +261,25 @@ export async function imagesToPdf(images, { pageSize = 'A4', orientation = 'auto
   const doc = await PDFDocument.create();
   for (const rawItem of images) {
     const rawBuf = toBuffer(rawItem?.bytes ?? rawItem);
-    const meta = await sharp(rawBuf).metadata();
+    let meta;
+    try {
+      meta = await sharp(rawBuf).metadata();
+    } catch {
+      throw new DomainError('Invalid or unsupported image binary', 400);
+    }
     if (!meta.width || !meta.height || meta.width * meta.height > PDF_LIMITS.maxImagePixels) {
       throw new DomainError('Image dimensions invalid or exceed pixel ceiling', 400);
     }
     const isPngWithAlpha = meta.format === 'png' && meta.hasAlpha;
-    const normalizedBuf = isPngWithAlpha
-      ? await sharp(rawBuf).png({ compressionLevel: 9 }).toBuffer()
-      : await sharp(rawBuf).flatten({ background: '#ffffff' }).jpeg({ quality: jpegQuality, mozjpeg: true }).toBuffer();
+    let normalizedBuf;
+    try {
+      normalizedBuf = isPngWithAlpha
+        ? await sharp(rawBuf).png({ compressionLevel: 9 }).toBuffer()
+        : await sharp(rawBuf).flatten({ background: '#ffffff' }).jpeg({ quality: jpegQuality, mozjpeg: true }).toBuffer();
+    } catch (err) {
+      if (err instanceof DomainError) throw err;
+      throw new DomainError('Invalid or unsupported image binary', 400);
+    }
 
     const embedded = isPngWithAlpha ? await doc.embedPng(normalizedBuf) : await doc.embedJpg(normalizedBuf);
     const dims = embedded.scale(1);

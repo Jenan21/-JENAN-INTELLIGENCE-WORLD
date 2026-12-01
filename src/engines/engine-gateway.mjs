@@ -46,7 +46,7 @@ import {
 } from './design/official-docs-engine.mjs';
 import {
   generateCreativeAssetPack,
-  getCreativeStudioCatalog,
+  getCreativeStudioCatalog, readCreativeAssetFile,
 } from '../creative/studio-service.mjs';
 import { ensureSocialHubSchema, runSocialOperation } from './marketing/social-hub-engine.mjs';
 import {
@@ -404,7 +404,7 @@ function extFromMime(mime) {
  * Extracts raw Buffers out of an engine result into isolated per-world artifacts
  * so SQLite job records stay compact and all binaries are checksummed & world-fenced.
  */
-function materializeEngineOutput(db, { jobId, world, engine, operation, raw, storageRoot }) {
+function materializeEngineOutput(db, { jobId, world, engine, operation, raw, storageRoot, creativeStorageRoot = null }) {
   const artifacts = [];
   const save = (fileName, mimeType, buffer) => {
     const a = persistArtifact(db, { jobId, world, engine, fileName, mimeType, buffer, storageRoot });
@@ -424,11 +424,18 @@ function materializeEngineOutput(db, { jobId, world, engine, operation, raw, sto
     return { output: { ...rest, byteSize: bytes.length }, artifacts };
   }
 
-  // Case 2: PDF split { parts: [{ label, pageCount, bytes }] }
+  // Case 2: PDF split { parts: [{ range, label, pageCount, bytes }] }
   if (engine === 'pdf' && operation === 'split' && Array.isArray(raw.parts)) {
     const partsMeta = raw.parts.map((p, idx) => {
       const a = save(`part-${idx + 1}.pdf`, 'application/pdf', p.bytes);
-      return { label: p.label, pageCount: p.pageCount, artifactId: a.artifactId, fileName: a.fileName, sha256: a.sha256 };
+      return {
+        range: p.range,
+        label: p.label ?? p.range,
+        pageCount: p.pageCount,
+        artifactId: a.artifactId,
+        fileName: a.fileName,
+        sha256: a.sha256,
+      };
     });
     return { output: { partCount: partsMeta.length, parts: partsMeta }, artifacts };
   }
@@ -557,7 +564,131 @@ function materializeEngineOutput(db, { jobId, world, engine, operation, raw, sto
     return { output: rest, artifacts };
   }
 
+  // Case 9: Creative Studio Pack ({ packId, assets: [...] }) -> materialize real files into engine_artifacts
+  if (engine === 'creative' && operation === 'generate' && Array.isArray(raw.assets)) {
+    const readOpts = {
+      ...(creativeStorageRoot ? { storageRoot: creativeStorageRoot } : {}),
+      world,
+    };
+    const materializedAssets = raw.assets.map((asset, idx) => {
+      const safeFmt = sanitizeFilenameBase(asset.formatId || `asset-${idx + 1}`, `asset-${idx + 1}`);
+      const shortId = sanitizeFilenameBase(String(asset.id || '').slice(0, 8), String(idx + 1));
+      const prefix = `${idx + 1}-${safeFmt}-${shortId}`;
+      const assetArtifacts = {};
+
+      const pngFile = readCreativeAssetFile(db, asset.id, 'artwork.png', readOpts);
+      assetArtifacts.png = save(`${prefix}-artwork.png`, pngFile.contentType, pngFile.buffer);
+
+      const webpFile = readCreativeAssetFile(db, asset.id, 'artwork.webp', readOpts);
+      assetArtifacts.webp = save(`${prefix}-artwork.webp`, webpFile.contentType, webpFile.buffer);
+
+      if (asset.hasPdf) {
+        const pdfFile = readCreativeAssetFile(db, asset.id, 'print-ready.pdf', readOpts);
+        assetArtifacts.pdf = save(`${prefix}-print-ready.pdf`, pdfFile.contentType, pdfFile.buffer);
+      }
+      return { ...asset, artifacts: assetArtifacts };
+    });
+    return {
+      output: {
+        ...raw,
+        assets: materializedAssets,
+      },
+      artifacts,
+    };
+  }
+
   return { output: raw, artifacts };
+}
+
+/**
+ * Zero-PII SQLite persistence guard for the stateless `clean` engine.
+ * Strips all raw contacts, phone numbers, names, emails, vCard/CSV exports,
+ * backup snapshots, search queries, and unknown contact lists before persisting
+ * `engine_jobs.result_json` — keeping ONLY counts, metrics, hashes, and status.
+ */
+function redactCleanOutputForPersistence(operation, output) {
+  if (!output || typeof output !== 'object') {
+    return { redactedForZeroPii: true, operation };
+  }
+  switch (operation) {
+    case 'contactsAudit':
+      return {
+        redactedForZeroPii: true,
+        operation,
+        contactsCount: Array.isArray(output.contacts) ? output.contacts.length : 0,
+        summary: output.report?.summary ?? null,
+        issuesCount: Array.isArray(output.report?.issues) ? output.report.issues.length : 0,
+      };
+    case 'contactsApply':
+      return {
+        redactedForZeroPii: true,
+        operation,
+        backupSnapshot: output.backupSnapshot
+          ? {
+              snapshotId: output.backupSnapshot.snapshotId ?? null,
+              createdAt: output.backupSnapshot.createdAt ?? null,
+              checksumSha256: output.backupSnapshot.checksumSha256 ?? null,
+              originalCount: Number(output.backupSnapshot.originalCount) || 0,
+            }
+          : null,
+        contactsCount: Array.isArray(output.contacts) ? output.contacts.length : 0,
+        vcardByteLength: typeof output.vcardExport === 'string' ? Buffer.byteLength(output.vcardExport, 'utf8') : 0,
+        csvByteLength: typeof output.csvExport === 'string' ? Buffer.byteLength(output.csvExport, 'utf8') : 0,
+        stats: output.stats ?? null,
+      };
+    case 'familyUnknownContacts':
+      return {
+        redactedForZeroPii: true,
+        operation,
+        totalChecked: Number(output.totalChecked) || 0,
+        unknownContactsCount: Array.isArray(output.unknownContacts) ? output.unknownContacts.length : 0,
+      };
+    case 'familySafeSearch':
+      return {
+        redactedForZeroPii: true,
+        operation,
+        decision: output.decision ?? null,
+        matchedRule: output.matchedRule ?? null,
+        querySha256: typeof output.queryOrUrl === 'string'
+          ? sha256Buf(Buffer.from(output.queryOrUrl, 'utf8'))
+          : null,
+      };
+    case 'familyGeofenceEvaluate':
+      return {
+        redactedForZeroPii: true,
+        operation,
+        insideSafeZone: Boolean(output.insideSafeZoneId),
+        batteryPercent: output.batteryPercent ?? null,
+        lowBatteryAwayAlert: Boolean(output.lowBatteryAwayAlert),
+      };
+    case 'familyLockEvaluate':
+      return {
+        redactedForZeroPii: true,
+        operation,
+        isLocked: Boolean(output.isLocked),
+        reasonCode: output.reasonCode ?? null,
+        minutesRemainingToday: output.minutesRemainingToday ?? null,
+        nextUnlockHint: output.nextUnlockHint ?? null,
+        emergencyAllowlistCount: Array.isArray(output.emergencyAllowed) ? output.emergencyAllowed.length : 0,
+      };
+    case 'privacyAuditApp':
+      return {
+        redactedForZeroPii: true,
+        operation,
+        category: output.category ?? null,
+        riskScore: output.riskScore ?? null,
+        riskLevel: output.riskLevel ?? null,
+        findingsCount: Array.isArray(output.unjustifiedFindings) ? output.unjustifiedFindings.length : 0,
+      };
+    case 'platformCapabilities':
+      return {
+        redactedForZeroPii: true,
+        operation,
+        platformCount: Array.isArray(output.platforms) ? output.platforms.length : 0,
+      };
+    default:
+      return { redactedForZeroPii: true, operation };
+  }
 }
 
 /**
@@ -737,9 +868,11 @@ export async function executeEngineJob(
       case 'clean':
         raw = await runCleanHygieneOperation(operation, scopedPayload);
         break;
-      case 'creative':
+      case 'creative': {
+        const effectiveCreativeStorageRoot =
+          options.creativeStorageRoot ?? (options.storageRoot ? resolve(options.storageRoot, '_creative') : undefined);
         if (operation === 'catalog') {
-          raw = getCreativeStudioCatalog(db, { env });
+          raw = getCreativeStudioCatalog(db, { env, world });
         } else {
           // Creative studio enforces SUPER_ADMIN actor internally; for authorized worlds
           // (marketing/stores/market) we allow STUDIO_LOCAL generation with audited world actor
@@ -751,12 +884,14 @@ export async function executeEngineJob(
             ? effectiveActor
             : { id: `world:${world}:${effectiveActor.id}`, role: 'SUPER_ADMIN' };
           raw = await generateCreativeAssetPack(db, scopedPayload, studioActor, {
-            ...(options.creativeStorageRoot ? { storageRoot: options.creativeStorageRoot } : {}),
+            ...(effectiveCreativeStorageRoot ? { storageRoot: effectiveCreativeStorageRoot } : {}),
             fetchImpl,
             env,
+            world,
           });
         }
         break;
+      }
       case 'brand':
         if (operation === 'generate') {
           raw = await generateBrandLogoKit(db, scopedPayload, effectiveActor);
@@ -818,6 +953,8 @@ export async function executeEngineJob(
       at,
     );
 
+    const effectiveCreativeStorageRoot =
+      options.creativeStorageRoot ?? (options.storageRoot ? resolve(options.storageRoot, '_creative') : null);
     const { output, artifacts } = materializeEngineOutput(db, {
       jobId,
       world,
@@ -825,9 +962,12 @@ export async function executeEngineJob(
       operation,
       raw,
       storageRoot,
+      creativeStorageRoot: effectiveCreativeStorageRoot,
     });
 
-    const serializedOutput = JSON.stringify(output ?? null);
+    const persistedOutput =
+      engine === 'clean' ? redactCleanOutputForPersistence(operation, output) : (output ?? null);
+    const serializedOutput = JSON.stringify(persistedOutput);
     run(db, 'UPDATE engine_jobs SET result_json=? WHERE id=?', serializedOutput, jobId);
     run(
       db,

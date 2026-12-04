@@ -112,7 +112,10 @@ function parseCsvText(csvText) {
 
 export async function parseXlsx(input, { previewLimit = 25 } = {}) {
   const wb = await loadWorkbook(input);
-  const limit = Math.max(0, Math.min(SHEETS_LIMITS.maxPreviewRows, Number(previewLimit) || 25));
+  const limit =
+    previewLimit === 0 || previewLimit === '0'
+      ? 0
+      : Math.max(0, Math.min(SHEETS_LIMITS.maxPreviewRows, Number(previewLimit) || 25));
   const sheets = wb.worksheets.map((ws) => {
     if (ws.columnCount > SHEETS_LIMITS.maxColumns) {
       throw new DomainError(`Sheet "${ws.name}" exceeds ${SHEETS_LIMITS.maxColumns} columns`, 400);
@@ -174,9 +177,14 @@ export async function createXlsx({
 
   let exactTotals = null;
   if (includeTotalsRow && headers.length && rows.length) {
+    const isNumericCell = (val) => {
+      if (val === null || val === undefined || typeof val === 'boolean') return false;
+      const raw = normalizeArabicDigits(val).replace(/,/g, '').trim();
+      return raw.length > 0 && /^-?\d+(\.\d+)?$/.test(raw);
+    };
     const colIndices = numericColumns.length
       ? numericColumns
-      : headers.map((_, idx) => idx).filter((idx) => rows.some((r) => Number.isFinite(Number(normalizeArabicDigits(r?.[idx])))));
+      : headers.map((_, idx) => idx).filter((idx) => rows.some((r) => isNumericCell(r?.[idx])));
     exactTotals = {};
     const totalRowCells = headers.map((h, idx) => {
       if (idx === 0) return rtl ? 'الإجمالي' : 'Total';

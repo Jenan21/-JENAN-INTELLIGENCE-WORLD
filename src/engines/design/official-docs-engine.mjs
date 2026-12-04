@@ -31,16 +31,104 @@ import { DomainError } from '../../core.mjs';
 import { resolveFontFamily } from '../../creative/font-registry.mjs';
 
 const ARABIC_RE = /[\u0600-\u06ff]/;
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function parseValidDate(input) {
+  if (input === undefined) return new Date();
+  if (input instanceof Date) {
+    if (Number.isNaN(input.getTime())) {
+      throw new DomainError('Invalid date format', 400);
+    }
+    return input;
+  }
+  if (typeof input === 'string' || typeof input === 'number') {
+    if (typeof input === 'string' && !input.trim()) {
+      throw new DomainError('Invalid date format', 400);
+    }
+    const parsed = new Date(input);
+    if (Number.isNaN(parsed.getTime())) {
+      throw new DomainError('Invalid date format', 400);
+    }
+    return parsed;
+  }
+  throw new DomainError('Invalid date format', 400);
+}
+
+function validateHexColor(value, fieldName, fallback) {
+  if (value === undefined || value === null || value === '') return fallback;
+  if (typeof value !== 'string' || !HEX_COLOR_RE.test(value.trim())) {
+    throw new DomainError(`Invalid ${fieldName}: expected 6-digit hex color (#RRGGBB)`, 400);
+  }
+  return value.trim().toLowerCase();
+}
+
+function hexToPdfRgb(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return rgb(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255);
+}
+
+function sanitizePdfAscii(text) {
+  return String(text ?? '')
+    .replace(/\r/g, '')
+    .replace(/[—–]/g, '-')
+    .replace(/[•·]/g, '*')
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/[^\x0A\x20-\x7E]/g, ' ');
+}
+
+function wrapPdfLines(text, font, size, maxWidth) {
+  const clean = sanitizePdfAscii(text);
+  const paragraphs = clean.split('\n');
+  const out = [];
+  for (const para of paragraphs) {
+    const words = para.trim().split(/\s+/).filter(Boolean);
+    if (!words.length) {
+      out.push('');
+      continue;
+    }
+    let cur = '';
+    for (const word of words) {
+      const cand = cur ? `${cur} ${word}` : word;
+      if (font.widthOfTextAtSize(cand, size) <= maxWidth) {
+        cur = cand;
+      } else {
+        if (cur) {
+          out.push(cur);
+          cur = '';
+        }
+        if (font.widthOfTextAtSize(word, size) <= maxWidth) {
+          cur = word;
+        } else {
+          let chunk = '';
+          for (const ch of word) {
+            const nextChunk = chunk + ch;
+            if (chunk && font.widthOfTextAtSize(nextChunk, size) > maxWidth) {
+              out.push(chunk);
+              chunk = ch;
+            } else {
+              chunk = nextChunk;
+            }
+          }
+          cur = chunk;
+        }
+      }
+    }
+    if (cur) out.push(cur);
+  }
+  return out;
+}
 
 function formatDualDate(date = new Date()) {
-  const gregorian = date.toISOString().slice(0, 10);
+  const validDate = parseValidDate(date);
+  const gregorian = validDate.toISOString().slice(0, 10);
   let hijri = '';
   try {
     hijri = new Intl.DateTimeFormat('ar-SA-u-ca-islamic', {
       day: 'numeric',
       month: 'long',
       year: 'numeric',
-    }).format(date);
+    }).format(validDate);
   } catch {
     hijri = '';
   }
@@ -54,20 +142,42 @@ function wrapLines(ctx, text, maxW, maxLines = 40) {
     const words = para.trim().split(/\s+/).filter(Boolean);
     if (!words.length) {
       out.push('');
+      if (out.length >= maxLines) return out;
       continue;
     }
     let cur = '';
     for (const w of words) {
       const cand = cur ? `${cur} ${w}` : w;
-      if (ctx.measureText(cand).width <= maxW || !cur) {
+      if (ctx.measureText(cand).width <= maxW) {
         cur = cand;
       } else {
-        out.push(cur);
-        cur = w;
-        if (out.length >= maxLines) return out;
+        if (cur) {
+          out.push(cur);
+          cur = '';
+          if (out.length >= maxLines) return out;
+        }
+        if (ctx.measureText(w).width <= maxW) {
+          cur = w;
+        } else {
+          let chunk = '';
+          for (const ch of w) {
+            const nextChunk = chunk + ch;
+            if (chunk && ctx.measureText(nextChunk).width > maxW) {
+              out.push(chunk);
+              if (out.length >= maxLines) return out;
+              chunk = ch;
+            } else {
+              chunk = nextChunk;
+            }
+          }
+          cur = chunk;
+        }
       }
     }
-    if (cur) out.push(cur);
+    if (cur) {
+      out.push(cur);
+      if (out.length >= maxLines) return out;
+    }
   }
   return out;
 }
@@ -100,9 +210,11 @@ export async function generateOfficialLetter({
   if (!resolvedOrgName || !subject?.trim() || !body?.trim()) {
     throw new DomainError('organizationName, subject, and body are required', 400);
   }
+  primaryColor = validateHexColor(primaryColor, 'primaryColor', '#0b2d5b');
+  accentColor = validateHexColor(accentColor, 'accentColor', '#c89b3c');
   organizationName = resolvedOrgName;
   const isRtl = language === 'ar' || (language === 'auto' && ARABIC_RE.test(`${organizationName}${subject}${body}`));
-  const dates = formatDualDate(date instanceof Date ? date : new Date(date));
+  const dates = formatDualDate(parseValidDate(date));
   const refNo = referenceNumber.trim() || `JN-${dates.gregorian.replace(/-/g, '')}-001`;
 
   // 1. Render crisp A4 150-DPI Official Letter PDF
@@ -352,8 +464,15 @@ export function auditCvAtsReadiness(cv, targetJobKeywords = []) {
  * Generates an ATS-Friendly Executive CV / Resume in BOTH PDF and editable DOCX formats,
  * plus a deterministic ATS Readiness Audit.
  */
-export async function generateAtsCv(cv = {}, { targetJobKeywords = [], language = 'auto', accentColor = '#0b2d5b' } = {}) {
+export async function generateAtsCv(
+  cv = {},
+  { targetJobKeywords = [], language = 'auto', accentColor = '#0b2d5b', primaryColor = undefined } = {},
+) {
   if (!cv.fullName?.trim()) throw new DomainError('fullName is required for CV generation', 400);
+  accentColor = validateHexColor(accentColor, 'accentColor', '#0b2d5b');
+  if (primaryColor !== undefined) {
+    validateHexColor(primaryColor, 'primaryColor', accentColor);
+  }
   const sample = `${cv.fullName} ${cv.headlineTitle || ''} ${cv.summary || ''}`;
   const isRtl = language === 'ar' || (language === 'auto' && ARABIC_RE.test(sample));
   const atsAudit = auditCvAtsReadiness(cv, targetJobKeywords);
@@ -428,7 +547,7 @@ export async function generateAtsCv(cv = {}, { targetJobKeywords = [], language 
   });
   const docxBytes = Buffer.from(await Packer.toBuffer(docxDoc));
 
-  // 2. PDF Output (native selectable-text ATS PDF for English; crisp RTL A4 PDF for Arabic)
+  // 2. PDF Output (native selectable-text ATS PDF for English; crisp multi-page RTL A4 PDF for Arabic)
   const pdfDoc = await PDFDocument.create();
   pdfDoc.setTitle(`${cv.fullName} — CV`);
   pdfDoc.setCreator('JENAN INTELLIGENCE WORLD — ATS CV Engine');
@@ -436,138 +555,248 @@ export async function generateAtsCv(cv = {}, { targetJobKeywords = [], language 
   if (!isRtl) {
     const fontReg = await pdfDoc.embedFont(StandardFonts.Helvetica);
     const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-    const page = pdfDoc.addPage([595.28, 841.89]);
-    let y = 790;
-    const write = (txt, size, bold = false, gap = 16) => {
-      if (y < 48) return;
-      page.drawText(String(txt).replace(/[^\x20-\x7E]/g, ' ').slice(0, 96), {
-        x: 48,
-        y,
-        size,
-        font: bold ? fontBold : fontReg,
-        color: rgb(0.07, 0.14, 0.24),
-      });
-      y -= gap;
+    const pageW = 595.28;
+    const pageH = 841.89;
+    const marginX = 48;
+    const topY = 790;
+    const bottomY = 52;
+    const maxW = pageW - marginX * 2;
+    const accentRgb = hexToPdfRgb(accentColor);
+    const textRgb = rgb(0.07, 0.14, 0.24);
+    const subRgb = rgb(0.28, 0.34, 0.42);
+
+    let page = pdfDoc.addPage([pageW, pageH]);
+    let y = topY;
+
+    const ensureSpace = (needed) => {
+      if (y - needed < bottomY) {
+        page = pdfDoc.addPage([pageW, pageH]);
+        y = topY;
+      }
     };
-    write(cv.fullName, 20, true, 24);
-    if (cv.headlineTitle) write(cv.headlineTitle, 12, true, 18);
-    if (contactLine) write(contactLine, 9.5, false, 22);
-    if (cv.summary) {
-      write(labels.summary, 11.5, true, 16);
-      write(cv.summary, 10, false, 20);
+
+    const writeWrapped = (txt, size, { bold = false, lineHeight = size + 5, afterGap = 4, color = textRgb, indent = 0 } = {}) => {
+      const font = bold ? fontBold : fontReg;
+      const lines = wrapPdfLines(txt, font, size, maxW - indent);
+      for (const line of lines) {
+        ensureSpace(lineHeight);
+        if (line) {
+          page.drawText(line, {
+            x: marginX + indent,
+            y,
+            size,
+            font,
+            color,
+          });
+        }
+        y -= lineHeight;
+      }
+      y -= afterGap;
+    };
+
+    const writeSection = (title) => {
+      if (y < topY) y -= 6;
+      ensureSpace(34);
+      page.drawText(sanitizePdfAscii(title), {
+        x: marginX,
+        y,
+        size: 11.5,
+        font: fontBold,
+        color: accentRgb,
+      });
+      y -= 5;
+      page.drawLine({
+        start: { x: marginX, y },
+        end: { x: pageW - marginX, y },
+        thickness: 0.8,
+        color: accentRgb,
+      });
+      y -= 14;
+    };
+
+    writeWrapped(cv.fullName.trim(), 20, { bold: true, lineHeight: 24, afterGap: 2, color: accentRgb });
+    if (cv.headlineTitle) {
+      writeWrapped(cv.headlineTitle.trim(), 12, { bold: true, lineHeight: 16, afterGap: 2, color: subRgb });
+    }
+    if (contactLine) {
+      writeWrapped(contactLine, 9.5, { bold: false, lineHeight: 13.5, afterGap: 8, color: subRgb });
+    }
+    if (cv.summary?.trim()) {
+      writeSection(labels.summary);
+      writeWrapped(cv.summary.trim(), 10, { lineHeight: 14.5, afterGap: 6 });
     }
     if (Array.isArray(cv.experience) && cv.experience.length) {
-      write(labels.experience, 11.5, true, 16);
-      for (const exp of cv.experience.slice(0, 6)) {
-        write(`${exp.role || ''} | ${exp.company || ''} (${exp.period || ''})`, 10.5, true, 14);
-        for (const h of (exp.highlights || []).slice(0, 4)) write(`- ${h}`, 9.5, false, 13);
-        y -= 6;
+      writeSection(labels.experience);
+      for (const exp of cv.experience.slice(0, 8)) {
+        writeWrapped(`${exp.role || ''} | ${exp.company || ''} (${exp.period || ''})`, 10.5, {
+          bold: true,
+          lineHeight: 14.5,
+          afterGap: 2,
+        });
+        for (const h of (exp.highlights || []).slice(0, 6)) {
+          writeWrapped(`- ${String(h).trim()}`, 9.5, { lineHeight: 13.5, afterGap: 2, indent: 8 });
+        }
+        y -= 4;
       }
     }
     if (Array.isArray(cv.education) && cv.education.length) {
-      write(labels.education, 11.5, true, 16);
-      for (const edu of cv.education.slice(0, 3)) write(`${edu.degree || ''} - ${edu.institution || ''} (${edu.year || ''})`, 10, false, 15);
+      writeSection(labels.education);
+      for (const edu of cv.education.slice(0, 4)) {
+        writeWrapped(`${edu.degree || ''} - ${edu.institution || ''} (${edu.year || ''})`, 10, {
+          lineHeight: 14.5,
+          afterGap: 3,
+        });
+      }
     }
     if (Array.isArray(cv.skills) && cv.skills.length) {
-      write(labels.skills, 11.5, true, 16);
-      write(cv.skills.join(', '), 9.5, false, 16);
+      writeSection(labels.skills);
+      writeWrapped(cv.skills.map((s) => String(s).trim()).join('  |  '), 9.5, { lineHeight: 14, afterGap: 6 });
+    }
+    if (Array.isArray(cv.certifications) && cv.certifications.length) {
+      writeSection(labels.certs);
+      for (const c of cv.certifications.slice(0, 6)) {
+        writeWrapped(`- ${String(c).trim()}`, 9.5, { lineHeight: 13.5, afterGap: 2, indent: 8 });
+      }
+    }
+    if (Array.isArray(cv.languages) && cv.languages.length) {
+      writeSection(labels.languages);
+      writeWrapped(cv.languages.map((l) => String(l).trim()).join('  |  '), 9.5, { lineHeight: 14, afterGap: 6 });
     }
   } else {
     const cw = 1240;
     const ch = 1754;
-    const canvas = createCanvas(cw, ch);
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, cw, ch);
-    ctx.fillStyle = accentColor;
-    ctx.fillRect(0, 0, cw, 18);
-
-    const headFont = resolveFontFamily('alexandria', { language: 'ar', role: 'headline' });
-    const bodyFont = resolveFontFamily('ibm_plex_arabic', { language: 'ar', role: 'body' });
     const padX = 88;
     const anchorX = cw - padX;
-    ctx.direction = 'rtl';
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'top';
+    const maxW = cw - padX * 2;
+    const topY = 58;
+    const bottomLimit = ch - 84;
+    const headFont = resolveFontFamily('alexandria', { language: 'ar', role: 'headline' });
+    const bodyFont = resolveFontFamily('ibm_plex_arabic', { language: 'ar', role: 'body' });
 
-    let y = 58;
-    ctx.font = `700 46px ${headFont}`;
-    ctx.fillStyle = accentColor;
-    ctx.fillText(cv.fullName.trim(), anchorX, y);
-    y += 62;
-    if (cv.headlineTitle) {
-      ctx.font = `600 26px ${bodyFont}`;
-      ctx.fillStyle = '#334155';
-      ctx.fillText(cv.headlineTitle.trim(), anchorX, y);
-      y += 40;
-    }
-    if (contactLine) {
-      ctx.font = `400 20px ${bodyFont}`;
-      ctx.fillStyle = '#64748b';
-      ctx.fillText(contactLine, anchorX, y);
-      y += 46;
-    }
+    const canvases = [];
+    let canvas;
+    let ctx;
+    let y = topY;
+
+    const startNewPage = () => {
+      canvas = createCanvas(cw, ch);
+      ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.fillStyle = accentColor;
+      ctx.fillRect(0, 0, cw, 18);
+      ctx.direction = 'rtl';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'top';
+      canvases.push(canvas);
+      y = topY;
+    };
+    startNewPage();
+
+    const ensureSpace = (needed) => {
+      if (y + needed > bottomLimit) {
+        startNewPage();
+      }
+    };
+
+    const drawRtlWrapped = (text, { font, fillStyle, lineHeight, afterGap = 0 }) => {
+      ctx.font = font;
+      ctx.fillStyle = fillStyle;
+      const lines = wrapLines(ctx, text, maxW, 500);
+      for (const line of lines) {
+        ensureSpace(lineHeight);
+        ctx.font = font;
+        ctx.fillStyle = fillStyle;
+        if (line) ctx.fillText(line, anchorX, y);
+        y += lineHeight;
+      }
+      y += afterGap;
+    };
 
     const section = (title) => {
-      y += 16;
+      if (y > topY) y += 16;
+      ensureSpace(120);
       ctx.font = `700 26px ${headFont}`;
       ctx.fillStyle = accentColor;
       ctx.fillText(title, anchorX, y);
       y += 38;
       ctx.fillStyle = accentColor;
-      ctx.fillRect(padX, y, cw - padX * 2, 2);
+      ctx.fillRect(padX, y, maxW, 2);
       y += 18;
     };
 
-    if (cv.summary) {
+    drawRtlWrapped(cv.fullName.trim(), { font: `700 46px ${headFont}`, fillStyle: accentColor, lineHeight: 62 });
+    if (cv.headlineTitle) {
+      drawRtlWrapped(cv.headlineTitle.trim(), { font: `600 26px ${bodyFont}`, fillStyle: '#334155', lineHeight: 40 });
+    }
+    if (contactLine) {
+      drawRtlWrapped(contactLine, { font: `400 20px ${bodyFont}`, fillStyle: '#64748b', lineHeight: 34, afterGap: 12 });
+    }
+
+    if (cv.summary?.trim()) {
       section(labels.summary);
-      ctx.font = `400 22px ${bodyFont}`;
-      ctx.fillStyle = '#1e293b';
-      for (const l of wrapLines(ctx, cv.summary, cw - padX * 2, 5)) {
-        ctx.fillText(l, anchorX, y);
-        y += 34;
-      }
+      drawRtlWrapped(cv.summary.trim(), { font: `400 22px ${bodyFont}`, fillStyle: '#1e293b', lineHeight: 34 });
     }
     if (Array.isArray(cv.experience) && cv.experience.length) {
       section(labels.experience);
-      for (const exp of cv.experience.slice(0, 5)) {
-        if (y > 1480) break;
-        ctx.font = `700 23px ${bodyFont}`;
-        ctx.fillStyle = '#0f172a';
-        ctx.fillText(`${exp.role || ''} — ${exp.company || ''} (${exp.period || ''})`, anchorX, y);
-        y += 34;
-        ctx.font = `400 21px ${bodyFont}`;
-        ctx.fillStyle = '#334155';
-        for (const h of (exp.highlights || []).slice(0, 4)) {
-          if (y > 1520) break;
-          ctx.fillText(`• ${String(h).trim().slice(0, 110)}`, anchorX, y);
-          y += 32;
+      for (const exp of cv.experience.slice(0, 8)) {
+        drawRtlWrapped(`${exp.role || ''} — ${exp.company || ''} (${exp.period || ''})`, {
+          font: `700 23px ${bodyFont}`,
+          fillStyle: '#0f172a',
+          lineHeight: 34,
+        });
+        for (const h of (exp.highlights || []).slice(0, 6)) {
+          drawRtlWrapped(`• ${String(h).trim()}`, {
+            font: `400 21px ${bodyFont}`,
+            fillStyle: '#334155',
+            lineHeight: 32,
+          });
         }
         y += 10;
       }
     }
-    if (Array.isArray(cv.education) && cv.education.length && y < 1560) {
+    if (Array.isArray(cv.education) && cv.education.length) {
       section(labels.education);
-      ctx.font = `400 22px ${bodyFont}`;
-      ctx.fillStyle = '#1e293b';
-      for (const edu of cv.education.slice(0, 3)) {
-        ctx.fillText(`${edu.degree || ''} — ${edu.institution || ''} (${edu.year || ''})`, anchorX, y);
-        y += 34;
+      for (const edu of cv.education.slice(0, 4)) {
+        drawRtlWrapped(`${edu.degree || ''} — ${edu.institution || ''} (${edu.year || ''})`, {
+          font: `400 22px ${bodyFont}`,
+          fillStyle: '#1e293b',
+          lineHeight: 34,
+        });
       }
     }
-    if (Array.isArray(cv.skills) && cv.skills.length && y < 1640) {
+    if (Array.isArray(cv.skills) && cv.skills.length) {
       section(labels.skills);
-      ctx.font = `600 21px ${bodyFont}`;
-      ctx.fillStyle = '#0f172a';
-      for (const l of wrapLines(ctx, cv.skills.join('  •  '), cw - padX * 2, 3)) {
-        ctx.fillText(l, anchorX, y);
-        y += 32;
+      drawRtlWrapped(cv.skills.map((s) => String(s).trim()).join('  •  '), {
+        font: `600 21px ${bodyFont}`,
+        fillStyle: '#0f172a',
+        lineHeight: 32,
+      });
+    }
+    if (Array.isArray(cv.certifications) && cv.certifications.length) {
+      section(labels.certs);
+      for (const c of cv.certifications.slice(0, 6)) {
+        drawRtlWrapped(`• ${String(c).trim()}`, {
+          font: `400 21px ${bodyFont}`,
+          fillStyle: '#1e293b',
+          lineHeight: 32,
+        });
       }
+    }
+    if (Array.isArray(cv.languages) && cv.languages.length) {
+      section(labels.languages);
+      drawRtlWrapped(cv.languages.map((l) => String(l).trim()).join('  •  '), {
+        font: `600 21px ${bodyFont}`,
+        fillStyle: '#0f172a',
+        lineHeight: 32,
+      });
     }
 
-    const emb = await pdfDoc.embedPng(canvas.toBuffer('image/png'));
-    const page = pdfDoc.addPage([595.28, 841.89]);
-    page.drawImage(emb, { x: 0, y: 0, width: 595.28, height: 841.89 });
+    for (const pageCanvas of canvases) {
+      const emb = await pdfDoc.embedPng(pageCanvas.toBuffer('image/png'));
+      const page = pdfDoc.addPage([595.28, 841.89]);
+      page.drawImage(emb, { x: 0, y: 0, width: 595.28, height: 841.89 });
+    }
   }
 
   const pdfBytes = Buffer.from(await pdfDoc.save({ useObjectStreams: true }));
@@ -575,6 +804,7 @@ export async function generateAtsCv(cv = {}, { targetJobKeywords = [], language 
     pdfBytes,
     docxBytes,
     atsAudit,
+    pageCount: pdfDoc.getPageCount(),
     searchableVectorTextPdf: !isRtl,
     editableDocx: true,
     mimeTypes: {

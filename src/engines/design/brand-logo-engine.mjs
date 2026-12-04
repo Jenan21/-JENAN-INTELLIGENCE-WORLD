@@ -11,6 +11,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { PDFDocument } from 'pdf-lib';
 import { DomainError } from '../../core.mjs';
+import { resolveFontFamily } from '../../creative/font-registry.mjs';
 
 export const LOGO_EMBLEMS = Object.freeze([
   'shield',
@@ -77,42 +78,59 @@ function contrastRatio(hexA, hexB) {
   return Number(((lighter + 0.05) / (darker + 0.05)).toFixed(2));
 }
 
-function emblemPaths(style, primary, accent, monogram) {
+function svgFontFamily(fontId, { language = 'ar', role = 'headline' } = {}) {
+  const resolved = resolveFontFamily(fontId, { language, role })
+    .replace(/"/g, "'")
+    .replace(/,\s*sans-serif\s*$/i, '');
+  const stack =
+    language === 'en'
+      ? `${resolved}, 'DejaVu Sans', 'Segoe UI', Arial, sans-serif`
+      : `${resolved}, 'Noto Sans Arabic', 'DejaVu Sans', 'Segoe UI', Tahoma, Arial, sans-serif`;
+  return escXml(stack);
+}
+
+function emblemPaths(
+  style,
+  primary,
+  accent,
+  monogram,
+  { monogramFill = '#ffffff', prismTextFill = primary, fontFamily = "Arial, sans-serif" } = {},
+) {
   const mono = escXml(monogram);
   switch (style) {
     case 'shield':
       return `
         <path d="M256 44 L430 108 V248 C430 356 355 432 256 468 C157 432 82 356 82 248 V108 Z" fill="url(#gPrimary)" stroke="${accent}" stroke-width="14"/>
         <path d="M256 84 L392 134 V244 C392 328 332 390 256 420 C180 390 120 328 120 244 V134 Z" fill="none" stroke="${accent}" stroke-opacity="0.45" stroke-width="5"/>
-        <text x="256" y="294" text-anchor="middle" font-family="Arial, sans-serif" font-weight="800" font-size="148" fill="#ffffff">${mono}</text>`;
+        <text x="256" y="294" text-anchor="middle" font-family="${fontFamily}" font-weight="800" font-size="148" fill="${monogramFill}">${mono}</text>`;
     case 'prism':
       return `
         <polygon points="256,42 454,394 58,394" fill="url(#gPrimary)" stroke="${accent}" stroke-width="14" stroke-linejoin="round"/>
         <polygon points="256,120 374,344 138,344" fill="none" stroke="${accent}" stroke-width="8" stroke-opacity="0.7"/>
         <circle cx="256" cy="274" r="46" fill="${accent}"/>
-        <text x="256" y="293" text-anchor="middle" font-family="Arial, sans-serif" font-weight="800" font-size="56" fill="${primary}">${mono}</text>`;
+        <text x="256" y="293" text-anchor="middle" font-family="${fontFamily}" font-weight="800" font-size="56" fill="${prismTextFill}">${mono}</text>`;
     case 'crescent_star':
       return `
         <circle cx="256" cy="256" r="204" fill="url(#gPrimary)" stroke="${accent}" stroke-width="12"/>
         <path d="M292 126 A130 130 0 1 0 292 386 A98 98 0 1 1 292 126 Z" fill="${accent}"/>
-        <polygon points="338,184 352,226 396,226 360,252 374,294 338,268 302,294 316,252 280,226 324,226" fill="#ffffff"/>`;
+        <polygon points="338,184 352,226 396,226 360,252 374,294 338,268 302,294 316,252 280,226 324,226" fill="${monogramFill}"/>`;
     case 'orbital_ring':
       return `
         <circle cx="256" cy="256" r="190" fill="url(#gPrimary)" stroke="${accent}" stroke-width="10"/>
         <ellipse cx="256" cy="256" rx="228" ry="88" transform="rotate(-24 256 256)" fill="none" stroke="${accent}" stroke-width="12"/>
         <circle cx="424" cy="182" r="18" fill="${accent}"/>
-        <text x="256" y="296" text-anchor="middle" font-family="Arial, sans-serif" font-weight="800" font-size="132" fill="#ffffff">${mono}</text>`;
+        <text x="256" y="296" text-anchor="middle" font-family="${fontFamily}" font-weight="800" font-size="132" fill="${monogramFill}">${mono}</text>`;
     case 'hex_crown':
       return `
         <polygon points="256,40 444,148 444,364 256,472 68,364 68,148" fill="url(#gPrimary)" stroke="${accent}" stroke-width="14" stroke-linejoin="round"/>
         <polygon points="256,88 402,172 402,340 256,424 110,340 110,172" fill="none" stroke="${accent}" stroke-opacity="0.45" stroke-width="6"/>
         <path d="M164 218 L206 164 L256 206 L306 164 L348 218 L330 278 H182 Z" fill="${accent}"/>
-        <text x="256" y="366" text-anchor="middle" font-family="Arial, sans-serif" font-weight="800" font-size="88" fill="#ffffff">${mono}</text>`;
+        <text x="256" y="366" text-anchor="middle" font-family="${fontFamily}" font-weight="800" font-size="88" fill="${monogramFill}">${mono}</text>`;
     case 'architectural_arch':
       return `
         <rect x="64" y="64" width="384" height="384" rx="76" fill="url(#gPrimary)" stroke="${accent}" stroke-width="12"/>
         <path d="M150 388 V238 C150 162 204 126 256 106 C308 126 362 162 362 238 V388" fill="none" stroke="${accent}" stroke-width="16" stroke-linecap="round"/>
-        <text x="256" y="316" text-anchor="middle" font-family="Arial, sans-serif" font-weight="800" font-size="112" fill="#ffffff">${mono}</text>`;
+        <text x="256" y="316" text-anchor="middle" font-family="${fontFamily}" font-weight="800" font-size="112" fill="${monogramFill}">${mono}</text>`;
     case 'infinity_ribbon':
       return `
         <rect x="52" y="52" width="408" height="408" rx="96" fill="url(#gPrimary)"/>
@@ -122,24 +140,47 @@ function emblemPaths(style, primary, accent, monogram) {
       return `
         <polygon points="256,36 476,256 256,476 36,256" fill="url(#gPrimary)" stroke="${accent}" stroke-width="14" stroke-linejoin="round"/>
         <polygon points="256,104 408,256 256,408 104,256" fill="none" stroke="${accent}" stroke-opacity="0.5" stroke-width="6"/>
-        <text x="256" y="298" text-anchor="middle" font-family="Arial, sans-serif" font-weight="800" font-size="138" fill="#ffffff">${mono}</text>`;
+        <text x="256" y="298" text-anchor="middle" font-family="${fontFamily}" font-weight="800" font-size="138" fill="${monogramFill}">${mono}</text>`;
   }
 }
 
-function buildLogoSvg({ variant, emblem, brandNameAr, brandNameEn, taglineAr, primaryColor, accentColor, darkBg }) {
+function buildLogoSvg({
+  variant,
+  emblem,
+  brandNameAr,
+  brandNameEn,
+  taglineAr,
+  primaryColor,
+  accentColor,
+  darkBg,
+  headlineFontId = 'alexandria',
+  bodyFontId = 'ibm_plex_arabic',
+}) {
   const monogram = (brandNameEn || brandNameAr || 'J').trim().slice(0, 2).toUpperCase();
   const safeAr = escXml(brandNameAr || brandNameEn);
   const safeEn = escXml(brandNameEn || '');
   const safeTag = escXml(taglineAr || '');
 
-  const gradFrom = variant === 'monochrome_dark' ? '#0f172a' : variant === 'monochrome_light' ? '#ffffff' : primaryColor;
-  const gradTo = variant === 'monochrome_dark' ? '#1e293b' : variant === 'monochrome_light' ? '#e2e8f0' : darkBg;
-  const effectiveAccent = variant === 'monochrome_dark' ? '#334155' : variant === 'monochrome_light' ? '#cbd5e1' : accentColor;
-  const textPrimary = variant === 'monochrome_light' ? '#ffffff' : variant === 'monochrome_dark' ? '#0f172a' : primaryColor;
-  const textSub = variant === 'monochrome_light' ? '#cbd5e1' : '#475569';
+  const isLightMono = variant === 'monochrome_light';
+  const gradFrom = variant === 'monochrome_dark' ? '#0f172a' : isLightMono ? '#ffffff' : primaryColor;
+  const gradTo = variant === 'monochrome_dark' ? '#1e293b' : isLightMono ? '#e2e8f0' : darkBg;
+  const effectiveAccent = variant === 'monochrome_dark' ? '#334155' : isLightMono ? '#cbd5e1' : accentColor;
+  const textPrimary = isLightMono ? '#ffffff' : variant === 'monochrome_dark' ? '#0f172a' : primaryColor;
+  const textSub = isLightMono ? '#cbd5e1' : '#475569';
+  const monogramFill = isLightMono ? '#0f172a' : '#ffffff';
+  const prismTextFill = isLightMono ? '#0f172a' : gradFrom;
+
+  const headlineFont = svgFontFamily(headlineFontId, { language: 'ar', role: 'headline' });
+  const bodyFont = svgFontFamily(bodyFontId, { language: 'ar', role: 'body' });
+  const latinFont = svgFontFamily('montserrat_en', { language: 'en', role: 'headline' });
+  const monoFont = /[\u0600-\u06ff]/.test(monogram) ? headlineFont : latinFont;
 
   const defs = `<defs><linearGradient id="gPrimary" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${gradFrom}"/><stop offset="100%" stop-color="${gradTo}"/></linearGradient></defs>`;
-  const mark = emblemPaths(emblem, gradFrom, effectiveAccent, monogram);
+  const mark = emblemPaths(emblem, gradFrom, effectiveAccent, monogram, {
+    monogramFill,
+    prismTextFill,
+    fontFamily: monoFont,
+  });
 
   if (variant === 'monogram') {
     return `<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">${defs}${mark}</svg>`;
@@ -149,9 +190,9 @@ function buildLogoSvg({ variant, emblem, brandNameAr, brandNameEn, taglineAr, pr
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360">
   ${defs}
   <g transform="translate(880, 44) scale(0.53)">${mark}</g>
-  <text x="835" y="168" text-anchor="end" direction="rtl" font-family="Arial, Tahoma, sans-serif" font-weight="800" font-size="78" fill="${textPrimary}">${safeAr}</text>
-  ${safeEn ? `<text x="835" y="232" text-anchor="end" font-family="Arial, sans-serif" font-weight="700" font-size="36" letter-spacing="4" fill="${effectiveAccent}">${safeEn}</text>` : ''}
-  ${safeTag ? `<text x="835" y="286" text-anchor="end" direction="rtl" font-family="Arial, Tahoma, sans-serif" font-weight="500" font-size="28" fill="${textSub}">${safeTag}</text>` : ''}
+  <text x="835" y="168" text-anchor="end" direction="rtl" font-family="${headlineFont}" font-weight="800" font-size="78" fill="${textPrimary}">${safeAr}</text>
+  ${safeEn ? `<text x="835" y="232" text-anchor="end" font-family="${latinFont}" font-weight="700" font-size="36" letter-spacing="4" fill="${effectiveAccent}">${safeEn}</text>` : ''}
+  ${safeTag ? `<text x="835" y="286" text-anchor="end" direction="rtl" font-family="${bodyFont}" font-weight="500" font-size="28" fill="${textSub}">${safeTag}</text>` : ''}
 </svg>`;
   }
   // Primary stacked lockup
@@ -159,9 +200,9 @@ function buildLogoSvg({ variant, emblem, brandNameAr, brandNameEn, taglineAr, pr
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   ${defs}
   <g transform="translate(256, 86) scale(1)">${mark}</g>
-  <text x="512" y="720" text-anchor="middle" direction="rtl" font-family="Arial, Tahoma, sans-serif" font-weight="800" font-size="88" fill="${textPrimary}">${safeAr}</text>
-  ${safeEn ? `<text x="512" y="794" text-anchor="middle" font-family="Arial, sans-serif" font-weight="700" font-size="38" letter-spacing="6" fill="${effectiveAccent}">${safeEn}</text>` : ''}
-  ${safeTag ? `<text x="512" y="866" text-anchor="middle" direction="rtl" font-family="Arial, Tahoma, sans-serif" font-weight="500" font-size="32" fill="${textSub}">${safeTag}</text>` : ''}
+  <text x="512" y="720" text-anchor="middle" direction="rtl" font-family="${headlineFont}" font-weight="800" font-size="88" fill="${textPrimary}">${safeAr}</text>
+  ${safeEn ? `<text x="512" y="794" text-anchor="middle" font-family="${latinFont}" font-weight="700" font-size="38" letter-spacing="6" fill="${effectiveAccent}">${safeEn}</text>` : ''}
+  ${safeTag ? `<text x="512" y="866" text-anchor="middle" direction="rtl" font-family="${bodyFont}" font-weight="500" font-size="32" fill="${textSub}">${safeTag}</text>` : ''}
 </svg>`;
 }
 
@@ -212,7 +253,17 @@ export async function generateBrandLogoKit(db, input = {}, actor = { id: 'owner'
   const headlineFontId = String(input.headlineFontId || 'alexandria').trim();
   const bodyFontId = String(input.bodyFontId || 'ibm_plex_arabic').trim();
 
-  const shared = { emblem, brandNameAr, brandNameEn, taglineAr, primaryColor, accentColor, darkBg };
+  const shared = {
+    emblem,
+    brandNameAr,
+    brandNameEn,
+    taglineAr,
+    primaryColor,
+    accentColor,
+    darkBg,
+    headlineFontId,
+    bodyFontId,
+  };
   const primarySvg = buildLogoSvg({ ...shared, variant: 'primary' });
   const horizontalSvg = buildLogoSvg({ ...shared, variant: 'horizontal' });
   const monogramSvg = buildLogoSvg({ ...shared, variant: 'monogram' });

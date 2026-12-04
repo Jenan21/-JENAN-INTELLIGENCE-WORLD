@@ -79,6 +79,7 @@ export function ensureCreativeStudioSchema(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS creative_studio_assets (
       id TEXT PRIMARY KEY,
+      world TEXT NOT NULL DEFAULT 'owner',
       pack_id TEXT,
       slot_key TEXT NOT NULL,
       format_id TEXT NOT NULL,
@@ -113,11 +114,17 @@ export function ensureCreativeStudioSchema(db) {
       created_at TEXT NOT NULL
     );
   `);
+  const cols = all(db, 'PRAGMA table_info(creative_studio_assets)');
+  if (!cols.some((c) => c.name === 'world')) {
+    db.exec("ALTER TABLE creative_studio_assets ADD COLUMN world TEXT NOT NULL DEFAULT 'owner'");
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_creative_assets_world_created ON creative_studio_assets(world, created_at DESC)');
 }
 
 function mapAssetRow(r) {
   return {
     id: r.id,
+    world: r.world || 'owner',
     packId: r.pack_id,
     slotKey: r.slot_key,
     formatId: r.format_id,
@@ -150,8 +157,18 @@ function mapAssetRow(r) {
   };
 }
 
-export function listCreativeAssets(db, limit = 20) {
+export function listCreativeAssets(db, limit = 20, world = null) {
+  ensureCreativeStudioSchema(db);
   const safeLimit = Math.min(50, Math.max(1, Number(limit) || 20));
+  const normalizedWorld = typeof world === 'string' && world.trim() ? world.trim() : null;
+  if (normalizedWorld && normalizedWorld !== 'owner') {
+    return all(
+      db,
+      'SELECT * FROM creative_studio_assets WHERE world=? ORDER BY created_at DESC LIMIT ?',
+      normalizedWorld,
+      safeLimit,
+    ).map(mapAssetRow);
+  }
   return all(
     db,
     'SELECT * FROM creative_studio_assets ORDER BY created_at DESC LIMIT ?',
@@ -159,7 +176,7 @@ export function listCreativeAssets(db, limit = 20) {
   ).map(mapAssetRow);
 }
 
-export function getCreativeStudioCatalog(db, { env = process.env } = {}) {
+export function getCreativeStudioCatalog(db, { env = process.env, world = null } = {}) {
   const fonts = listRegisteredFonts();
   const budget = getPilotBudgetStatus(db);
   return {
@@ -189,7 +206,7 @@ export function getCreativeStudioCatalog(db, { env = process.env } = {}) {
     ),
     providerConfigured: isProviderConfigured('gemini', env),
     launchAuthorized: budget.launchAuthorized,
-    recentAssets: listCreativeAssets(db, 16),
+    recentAssets: listCreativeAssets(db, 16, world),
   };
 }
 
@@ -202,9 +219,16 @@ export async function generateCreativeAssetPack(
   db,
   input,
   actor,
-  { storageRoot = DEFAULT_STORAGE_ROOT, fetchImpl = globalThis.fetch, env = process.env } = {},
+  { storageRoot = DEFAULT_STORAGE_ROOT, fetchImpl = globalThis.fetch, env = process.env, world = null } = {},
 ) {
   requireSuperAdmin(actor);
+  ensureCreativeStudioSchema(db);
+  const resolvedWorld =
+    typeof world === 'string' && world.trim()
+      ? world.trim()
+      : typeof input?.world === 'string' && input.world.trim()
+        ? input.world.trim()
+        : 'owner';
   const formatIdsRaw = Array.isArray(input?.formatIds) && input.formatIds.length
     ? input.formatIds
     : [input?.formatId || 'instagram_square'];
@@ -361,12 +385,13 @@ export async function generateCreativeAssetPack(
     run(
       db,
       `INSERT INTO creative_studio_assets (
-        id,pack_id,slot_key,format_id,category,theme_id,layout_id,language,
+        id,world,pack_id,slot_key,format_id,category,theme_id,layout_id,language,
         headline_font_id,body_font_id,background_mode,image_model,headline,
         width,height,has_pdf,png_bytes,webp_bytes,pdf_bytes,png_sha256,pdf_sha256,
         cost_micro_usd,created_by,created_at
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       assetId,
+      resolvedWorld,
       packId,
       'marketing_advertising',
       format.id,
@@ -399,6 +424,7 @@ export async function generateCreativeAssetPack(
       'creative.asset.generated',
       assetId,
       JSON.stringify({
+        world: resolvedWorld,
         packId,
         formatId: format.id,
         backgroundMode,
@@ -415,9 +441,10 @@ export async function generateCreativeAssetPack(
 
   return {
     packId,
+    world: resolvedWorld,
     assets: createdAssets,
     totalCostMicroUsd: createdAssets.reduce((sum, a) => sum + a.costMicroUsd, 0),
-    catalog: getCreativeStudioCatalog(db, { env }),
+    catalog: getCreativeStudioCatalog(db, { env, world: resolvedWorld }),
   };
 }
 
@@ -426,7 +453,7 @@ export function readCreativeAssetFile(
   db,
   assetId,
   fileName,
-  { storageRoot = DEFAULT_STORAGE_ROOT } = {},
+  { storageRoot = DEFAULT_STORAGE_ROOT, world = null } = {},
 ) {
   if (typeof assetId !== 'string' || !UUID_RE.test(assetId)) {
     throw new DomainError('Invalid asset ID', 400);
@@ -435,9 +462,14 @@ export function readCreativeAssetFile(
   if (!contentType) {
     throw new DomainError('Invalid asset file requested', 400);
   }
+  ensureCreativeStudioSchema(db);
   const row = get(db, 'SELECT * FROM creative_studio_assets WHERE id=?', assetId);
   if (!row) {
     throw new DomainError('Creative asset not found', 404);
+  }
+  const normalizedWorld = typeof world === 'string' && world.trim() ? world.trim() : null;
+  if (normalizedWorld && normalizedWorld !== 'owner' && (row.world || 'owner') !== normalizedWorld) {
+    throw new DomainError('Cross-world creative asset access denied', 403);
   }
   const fullPath = join(resolve(storageRoot), assetId, fileName);
   if (!existsSync(fullPath)) {

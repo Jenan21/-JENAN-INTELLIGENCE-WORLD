@@ -191,7 +191,8 @@ export function createTaskAssignment(db, input, actor) {
   const ts = nowIso();
   const initialStatus = input?.autoAssign === true ? 'ASSIGNED' : 'QUEUED';
 
-  db.exec('BEGIN IMMEDIATE');
+  const sp = `sp_task_${id.replace(/-/g, '').slice(0, 12)}`;
+  db.exec(`SAVEPOINT ${sp}`);
   try {
     run(
       db,
@@ -221,9 +222,10 @@ export function createTaskAssignment(db, input, actor) {
       ts,
     );
     appendAudit(db, id, actor, 'task.created', { world, department, targetKind, targetRef, initialStatus, payloadSha256 });
-    db.exec('COMMIT');
+    db.exec(`RELEASE SAVEPOINT ${sp}`);
   } catch (err) {
-    db.exec('ROLLBACK');
+    try { db.exec(`ROLLBACK TO SAVEPOINT ${sp}`); } catch {}
+    try { db.exec(`RELEASE SAVEPOINT ${sp}`); } catch {}
     throw err;
   }
 

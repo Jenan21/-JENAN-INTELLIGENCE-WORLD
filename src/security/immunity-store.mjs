@@ -36,7 +36,14 @@ export function openImmunityStore(rawPath,{production=false}={}){
   const db=new DatabaseSync(path);
   try{
     if(path!==':memory:')chmodSync(resolve(path),0o600);
-    db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
+    // Use DELETE journal mode in production (or when JENAN_IMMUNITY_JOURNAL_MODE=DELETE) so
+    // least-privilege isolated worker containers mounting the immunity DB `:ro` never fail
+    // trying to create a SQLite WAL `-shm` file inside a read-only mount.
+    const rawJournal=String(process.env.JENAN_IMMUNITY_JOURNAL_MODE||'').trim().toUpperCase();
+    const journalMode=['DELETE','TRUNCATE','WAL'].includes(rawJournal)
+      ? rawJournal
+      : (production && path!==':memory:' ? 'DELETE' : 'WAL');
+    db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=${journalMode}; PRAGMA busy_timeout=5000;`);
     ensureWorldImmunitySchema(db);
     return db;
   }catch(error){

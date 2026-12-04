@@ -4,7 +4,7 @@
  */
 import { DomainError } from '../../core.mjs';
 import { runSiteSuitability, ENGINE_VERSION as SITE_V } from './site-suitability-engine.mjs';
-import { runSpatialRouting, ENGINE_VERSION as ROUTE_V } from './spatial-routing-engine.mjs';
+import { runSpatialRouting, runSpatialRoutingLive, ENGINE_VERSION as ROUTE_V } from './spatial-routing-engine.mjs';
 import { runGeofenceCatchment, ENGINE_VERSION as GEO_V } from './geofence-catchment-engine.mjs';
 import { runMapLayers, ENGINE_VERSION as LAYERS_V } from './map-layers-engine.mjs';
 
@@ -69,4 +69,25 @@ export function executeSpatialMapsEngine(engineKey, operation, payload = {}) {
     output,
     artifacts: [],
   };
+}
+
+export async function executeSpatialMapsEngineAsync(
+  engineKey,
+  operation,
+  payload = {},
+  { env = process.env, fetchImpl = globalThis.fetch } = {},
+) {
+  const entry = SPATIAL_MAPS_CATALOG[engineKey];
+  if (!entry) {
+    throw new DomainError(`Unknown spatial-maps engine '${engineKey}'`, 404);
+  }
+  const op = operation || entry.operations[0];
+  if (!entry.operations.includes(op)) {
+    throw new DomainError(`Operation '${op}' not supported by engine '${engineKey}'`, 400);
+  }
+  if (engineKey === 'spatial-routing' && (op === 'roadTravelRoute' || op === 'isochrone')) {
+    const output = await runSpatialRoutingLive(op, payload, { env, fetchImpl });
+    return { output, artifacts: [] };
+  }
+  return executeSpatialMapsEngine(engineKey, op, payload);
 }

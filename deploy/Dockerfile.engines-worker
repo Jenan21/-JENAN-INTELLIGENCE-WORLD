@@ -27,15 +27,20 @@ ENV NODE_ENV=production \
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./
 COPY assets/fonts ./assets/fonts
+COPY assets/catalog ./assets/catalog
 COPY src/core.mjs ./src/core.mjs
+COPY src/academy ./src/academy
 COPY src/creative ./src/creative
+COPY src/documents ./src/documents
 COPY src/engines ./src/engines
-COPY src/factory/pilot-trio.mjs ./src/factory/pilot-trio.mjs
-COPY src/knowledge/reference-classifier.mjs ./src/knowledge/reference-classifier.mjs
+COPY src/factory ./src/factory
+COPY src/knowledge ./src/knowledge
 COPY src/models ./src/models
+COPY src/orchestration ./src/orchestration
 COPY src/security ./src/security
 
-RUN mkdir -p /tmp/jenan-engine/artifacts && chown -R node:node /tmp/jenan-engine /app
+RUN mkdir -p /tmp/jenan-engine/artifacts /var/lib/jenan-pool \
+    && chown -R node:node /tmp/jenan-engine /var/lib/jenan-pool /app
 USER node
 
 EXPOSE 4321 4322 4323 4324 4325

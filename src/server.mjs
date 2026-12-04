@@ -197,6 +197,7 @@ import {
 import {
   registerEncyclopediaDomain,
   seedMasterEncyclopediaDomains,
+  seedFoundationalEncyclopediaArticles,
   listEncyclopediaDomains,
   publishEncyclopediaArticle,
   reviewEncyclopediaArticle,
@@ -220,6 +221,7 @@ import {
   verifyEncryptedRecords,
   encryptPlaintextRecords,
   rotateEncryptionKeys,
+  rotateSovereignAuthorityKey,
   issueRobotCryptographicIdentity,
   revokeRobotCryptographicIdentity,
   getRobotCryptographicIdentity,
@@ -236,6 +238,24 @@ import {
   listFulfillmentOrders,
   getFulfillmentPipelineSummary,
 } from './sales/world-fulfillment-pipeline.mjs';
+import {
+  buildAgentToolCatalog,
+  executeAgentToolSession,
+  listAgentToolSessions,
+} from './orchestration/agent-tool-runtime.mjs';
+import {
+  ensureOperationsMonitorSchema,
+  getOperationsMonitorSnapshot,
+  markStaleWorkersOffline,
+  openOperationalAlert,
+  openOperationalIncident,
+  recordBackup,
+  recordEvaluationFeedback,
+  recordRestoreDrill,
+  recordWorkerHeartbeat,
+  updateOperationalAlert,
+  updateOperationalIncident,
+} from './monitoring/operations-monitor.mjs';
 import {GeneticRuntimeError} from './factory/genetic-runtime.mjs';
 import {createWorldImmunity} from './security/world-immunity.mjs';
 import {createControlAuthority} from './security/control-authority.mjs';
@@ -243,12 +263,6 @@ import {openImmunityStore} from './security/immunity-store.mjs';
 import {createWorldGatewayAdmission} from './security/gateway-admission.mjs';
 import {createOwnerPasswordVault} from './security/owner-password-vault.mjs';
 import {EnvelopeError} from './security/crypto-envelope.mjs';
-import {
-  getOwnerPasswordStatus,
-  hasOwnerPasswordConfigured,
-  setOwnerPassword,
-  verifyOwnerPassword,
-} from './security/owner-password.mjs';
 import {assertApiPreparationLock, prelaunchReadiness, PrelaunchLockedError} from './readiness/prelaunch.mjs';
 
 const MAX_BODY = 120_000;
@@ -385,12 +399,6 @@ export function createServer(options = {}) {
   const pilotTrioLivePermitted = options.allowPilotTrioLive === true || process.env.JENAN_PILOT_TRIO_ENABLED === '1';
   const expectedOwnerUserId = (options.ownerUserId ?? process.env.JENAN_INTELLIGENCE_OWNER_USER_ID ?? '').trim() || null;
   const ownerPasswordEnv = options.env ?? process.env;
-  const resolveVaultOwnerId = () => {
-    if (expectedOwnerUserId && hasOwnerPasswordConfigured(db, expectedOwnerUserId, { env: ownerPasswordEnv })) {
-      return expectedOwnerUserId;
-    }
-    return hasOwnerPasswordConfigured(db, 'owner', { env: ownerPasswordEnv }) ? 'owner' : (expectedOwnerUserId || 'owner');
-  };
   const modelFetchImpl = options.modelFetchImpl ?? globalThis.fetch;
   const modelEnv = options.modelEnv ?? process.env;
   const creativeStorageRoot = options.creativeStorageRoot;
@@ -412,6 +420,8 @@ export function createServer(options = {}) {
   };
   let worldGateway = null;
   let immunity = null;
+  let immunityAuthority = null;
+  let ownerControlProof = null;
   let securityDb = db;
   if (enforceImmunity) {
     const production = process.env.NODE_ENV === 'production';
@@ -435,9 +445,10 @@ export function createServer(options = {}) {
       monitorSecret:process.env.JENAN_IMMUNITY_MONITOR_CONTROL_SECRET,
       reviewerSecret:process.env.JENAN_IMMUNITY_REVIEWER_CONTROL_SECRET,
     }:null);
-    const authority=authorityConfig?createControlAuthority(authorityConfig):null;
+    immunityAuthority = authorityConfig ? createControlAuthority(authorityConfig) : null;
+    ownerControlProof = authorityConfig?.ownerSecret ?? null;
     immunity = createWorldImmunity(securityDb, {
-      ownerUserId,authority,requireVerifiedActors:production,
+      ownerUserId, authority: immunityAuthority, requireVerifiedActors: production,
     });
     let configuredPermissions;
     try {
@@ -467,8 +478,11 @@ export function createServer(options = {}) {
   const ownerPasswordVault = createOwnerPasswordVault(securityDb, {
     auditDb: db,
     configuredOwnerId: options.ownerUserId ?? process.env.JENAN_INTELLIGENCE_OWNER_USER_ID,
-    bootstrapEnvHash: options.ownerPasswordHash ?? process.env.JENAN_INTELLIGENCE_OWNER_PASSWORD_HASH,
-    encryptionEnv: options.encryptionEnv ?? process.env,
+    bootstrapEnvHash:
+      options.ownerPasswordHash ??
+      ownerPasswordEnv.JENAN_INTELLIGENCE_OWNER_PASSWORD_HASH ??
+      ownerPasswordEnv.JENAN_OWNER_PASSWORD_HASH,
+    encryptionEnv: options.encryptionEnv ?? ownerPasswordEnv,
     maxFailedAttempts: options.ownerPasswordMaxFailedAttempts,
     lockoutMs: options.ownerPasswordLockoutMs,
     clock: options.ownerPasswordClock,
@@ -522,19 +536,24 @@ export function createServer(options = {}) {
         if (!originAllowed(req)) return send(res, 403, { error: 'Same-origin request required' });
         const body = await requestBody(req);
         const candidate = typeof body.secret === 'string' ? body.secret : '';
-        const vaultId = resolveVaultOwnerId();
+        const localActor = { id: expectedOwnerUserId || 'owner', role: 'SUPER_ADMIN' };
         let authenticatedOwner = false;
-        if (hasOwnerPasswordConfigured(db, vaultId, { env: ownerPasswordEnv })) {
-          const check = verifyOwnerPassword(db, { ownerId: vaultId, password: candidate }, { env: ownerPasswordEnv });
-          if (check.locked) {
-            return send(res, 429, { error: 'Too many failed attempts. Portal temporarily locked.', retryAfter: check.retryAfterSeconds });
+        const vaultStatus = ownerPasswordVault.getStatus(localActor.id);
+        if (vaultStatus.configured) {
+          if (safeEqual(candidate, ownerSecret)) {
+            authenticatedOwner = true;
+          } else {
+            const outcome = ownerPasswordVault.verify({ actor: localActor, password: candidate });
+            if (outcome.status === 429) {
+              return send(res, 429, { error: 'Too many failed attempts. Portal temporarily locked.' });
+            }
+            authenticatedOwner = outcome.status === 200 && outcome.body?.verified === true;
           }
-          authenticatedOwner = check.verified || safeEqual(candidate, ownerSecret);
         } else {
           authenticatedOwner = safeEqual(candidate, ownerSecret);
         }
         if (!authenticatedOwner) return send(res, 401, { error: 'Invalid credentials' });
-        const session = createSession(db, { userId: expectedOwnerUserId || 'owner', role: 'SUPER_ADMIN', email: 'owner@jenanpro.sa' });
+        const session = createSession(db, { userId: localActor.id, role: 'SUPER_ADMIN', email: 'owner@jenanpro.sa' });
         const secure = (options.secureCookie ?? process.env.JENAN_REQUIRE_HTTPS === '1') ? '; Secure' : '';
         return send(res, 200, { ok: true }, { 'set-cookie': `jenan_owner=${session.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600${secure}` });
       }
@@ -617,7 +636,7 @@ export function createServer(options = {}) {
         const customGenomes = getCustomGenomeSummary(db);
         const encyclopediaAndExperience = getEncyclopediaAndExperienceSummary(db);
         const academySelfEvolution = getAcademySelfEvolutionSummary(db);
-        const encryptionCenter = inspectEncryptionCenterStatus(db, { env: ownerPasswordEnv });
+        const encryptionCenter = inspectEncryptionCenterStatus(db, { env: ownerPasswordEnv, securityDb });
         const worldFulfillment = getFulfillmentPipelineSummary(db);
         const darkGenomeForge = getDarkGenomeForgeSummary(db);
         const cryptoSniperCorps = getCryptoCorpsOverview(db, { env: ownerPasswordEnv });
@@ -925,6 +944,7 @@ export function createServer(options = {}) {
         path.startsWith('/api/v1/encryption/') ||
         path.startsWith('/api/v1/fulfillment/') ||
         path.startsWith('/api/v1/trading/') ||
+        path.startsWith('/api/v1/operations/') ||
         path.startsWith('/api/bridge/owner/executive/') ||
         path.startsWith('/api/bridge/owner/sales/') ||
         path.startsWith('/api/bridge/owner/orchestration/') ||
@@ -935,7 +955,8 @@ export function createServer(options = {}) {
         path.startsWith('/api/bridge/owner/experiences/') ||
         path.startsWith('/api/bridge/owner/encryption/') ||
         path.startsWith('/api/bridge/owner/fulfillment/') ||
-        path.startsWith('/api/bridge/owner/trading/')
+        path.startsWith('/api/bridge/owner/trading/') ||
+        path.startsWith('/api/bridge/owner/operations/')
       ) {
         if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
         const auth = req.headers.authorization || '';
@@ -960,7 +981,22 @@ export function createServer(options = {}) {
         if (req.method === 'POST' && sub === '/api/v1/executive/world-quarantine') {
           const b = await requestBody(req);
           const actor = resolvePortalActor(b);
-          return send(res, 200, setWorldEngineHoldOrQuarantine(db, securityDb, { world: b.world, action: b.action, reason: b.reason }, actor));
+          return send(
+            res,
+            200,
+            setWorldEngineHoldOrQuarantine(
+              db,
+              securityDb,
+              { world: b.world, action: b.action, reason: b.reason },
+              actor,
+              {
+                immunity,
+                authority: immunityAuthority,
+                ownerControlProof,
+                requireVerifiedActors: process.env.NODE_ENV === 'production',
+              },
+            ),
+          );
         }
         if (req.method === 'POST' && sub === '/api/v1/executive/directives') {
           const b = await requestBody(req);
@@ -1007,7 +1043,7 @@ export function createServer(options = {}) {
           return send(res, 201, createSalesOpportunityAndRoute(db, b, actor));
         }
 
-        // Task Assignment & Orchestration Center
+        // Task Assignment, Orchestration Center & Sovereign Agent Tool-Calling Runtime
         if (req.method === 'GET' && sub === '/api/v1/orchestration/tasks') {
           const worldFilter = url.searchParams.get('world') || null;
           const statusFilter = url.searchParams.get('status') || null;
@@ -1030,6 +1066,30 @@ export function createServer(options = {}) {
           const b = await requestBody(req);
           const actor = resolvePortalActor(b);
           return send(res, 200, transitionTaskAssignment(db, b.assignmentId, b.nextStatus, b, actor));
+        }
+        if (req.method === 'GET' && sub === '/api/v1/orchestration/agent-tools/catalog') {
+          const worldFilter = url.searchParams.get('world') || 'business';
+          const robotId = url.searchParams.get('robotId') || null;
+          return send(res, 200, buildAgentToolCatalog(db, { world: worldFilter, robotId }));
+        }
+        if (req.method === 'GET' && sub === '/api/v1/orchestration/agent-tools/sessions') {
+          const robotId = url.searchParams.get('robotId') || null;
+          const worldFilter = url.searchParams.get('world') || null;
+          const limit = Number(url.searchParams.get('limit') || 30);
+          return send(res, 200, { sessions: listAgentToolSessions(db, { robotId, world: worldFilter, limit }) });
+        }
+        if (req.method === 'POST' && sub === '/api/v1/orchestration/agent-tools/execute') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          if (b.mode === 'LIVE_AGENT_LOOP' && enforcePrelaunchLock && !pilotTrioLivePermitted) {
+            throw new PrelaunchLockedError();
+          }
+          const runRes = await executeAgentToolSession(db, b, actor, {
+            env: modelEnv,
+            fetchImpl: modelFetchImpl,
+            storageRoot: engineStorageRoot ?? null,
+          });
+          return send(res, 200, runRes);
         }
 
         // Academy Full Taxonomy, 17 Specialist Profiles & Operations
@@ -1464,6 +1524,12 @@ export function createServer(options = {}) {
           const actor = resolvePortalActor(b);
           return send(res, 201, packageEncyclopediaBundleForAcademy(db, b, actor, { env: ownerPasswordEnv }));
         }
+        if (req.method === 'POST' && sub === '/api/v1/encyclopedia/seed-foundations') {
+          const b = await requestBody(req);
+          const owner = resolvePortalActor(b);
+          const reviewer = b.reviewer ?? { id: 'knowledge-reviewer:independent', role: 'KNOWLEDGE_REVIEWER' };
+          return send(res, 201, seedFoundationalEncyclopediaArticles(db, { owner, reviewer }, { env: ownerPasswordEnv }));
+        }
         if (req.method === 'GET' && sub === '/api/v1/experiences/published') {
           const domainKey = url.searchParams.get('domainKey');
           const specialization = url.searchParams.get('specialization') || null;
@@ -1523,22 +1589,27 @@ export function createServer(options = {}) {
 
         // Operational Encryption & Cryptographic Identity Center
         if (req.method === 'GET' && sub === '/api/v1/encryption/status') {
-          return send(res, 200, inspectEncryptionCenterStatus(db, { env: ownerPasswordEnv }));
+          return send(res, 200, inspectEncryptionCenterStatus(db, { env: ownerPasswordEnv, securityDb }));
         }
         if (req.method === 'POST' && sub === '/api/v1/encryption/verify') {
           const b = await requestBody(req);
           resolvePortalActor(b);
-          return send(res, 200, verifyEncryptedRecords(db, { env: ownerPasswordEnv, tables: b.tables ?? null }));
+          return send(res, 200, verifyEncryptedRecords(db, { env: ownerPasswordEnv, tables: b.tables ?? null, securityDb }));
         }
         if (req.method === 'POST' && sub === '/api/v1/encryption/encrypt-plaintext') {
           const b = await requestBody(req);
           const actor = resolvePortalActor(b);
-          return send(res, 200, encryptPlaintextRecords(db, b, actor, { env: ownerPasswordEnv }));
+          return send(res, 200, encryptPlaintextRecords(db, b, actor, { env: ownerPasswordEnv, securityDb }));
         }
         if (req.method === 'POST' && sub === '/api/v1/encryption/rotate-keys') {
           const b = await requestBody(req);
           const actor = resolvePortalActor(b);
-          return send(res, 200, rotateEncryptionKeys(db, b, actor, { env: ownerPasswordEnv }));
+          return send(res, 200, rotateEncryptionKeys(db, b, actor, { env: ownerPasswordEnv, securityDb }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/encryption/authority/rotate') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, rotateSovereignAuthorityKey(db, actor, { env: ownerPasswordEnv, reason: b.reason }));
         }
         if (req.method === 'GET' && sub === '/api/v1/encryption/identities') {
           const robotId = url.searchParams.get('robotId') || '';
@@ -1565,6 +1636,60 @@ export function createServer(options = {}) {
           const b = await requestBody(req);
           resolvePortalActor(b);
           return send(res, 200, verifySovereignAttestation(db, b));
+        }
+
+        // Operations Observability, Worker Heartbeats, Incidents, Backups & Evaluation Feedback
+        if (sub.startsWith('/api/v1/operations/')) {
+          ensureOperationsMonitorSchema(db);
+          if (req.method === 'GET' && sub === '/api/v1/operations/overview') {
+            const monitorActor = { id: expectedOwnerUserId || 'owner', role: 'SUPER_ADMIN' };
+            return send(res, 200, getOperationsMonitorSnapshot(db, monitorActor));
+          }
+          if (req.method === 'POST' && sub === '/api/v1/operations/heartbeats') {
+            const b = await requestBody(req);
+            const actor = resolvePortalActor(b);
+            return send(res, 201, recordWorkerHeartbeat(db, b, actor));
+          }
+          if (req.method === 'POST' && sub === '/api/v1/operations/stale-sweep') {
+            const b = await requestBody(req);
+            resolvePortalActor(b);
+            return send(res, 200, markStaleWorkersOffline(db, Number(b.staleAfterSeconds || 90)));
+          }
+          if (req.method === 'POST' && sub === '/api/v1/operations/incidents') {
+            const b = await requestBody(req);
+            const actor = resolvePortalActor(b);
+            return send(res, 201, openOperationalIncident(db, b, actor));
+          }
+          if (req.method === 'POST' && sub === '/api/v1/operations/incidents/status') {
+            const b = await requestBody(req);
+            const actor = resolvePortalActor(b);
+            return send(res, 200, updateOperationalIncident(db, b.incidentId, b.status, actor));
+          }
+          if (req.method === 'POST' && sub === '/api/v1/operations/alerts') {
+            const b = await requestBody(req);
+            const actor = resolvePortalActor(b);
+            return send(res, 201, openOperationalAlert(db, b, actor));
+          }
+          if (req.method === 'POST' && sub === '/api/v1/operations/alerts/status') {
+            const b = await requestBody(req);
+            const actor = resolvePortalActor(b);
+            return send(res, 200, updateOperationalAlert(db, b.alertId, b.status, actor));
+          }
+          if (req.method === 'POST' && sub === '/api/v1/operations/backups') {
+            const b = await requestBody(req);
+            const actor = resolvePortalActor(b);
+            return send(res, 201, recordBackup(db, b, actor));
+          }
+          if (req.method === 'POST' && sub === '/api/v1/operations/restore-drills') {
+            const b = await requestBody(req);
+            const actor = resolvePortalActor(b);
+            return send(res, 201, recordRestoreDrill(db, b, actor));
+          }
+          if (req.method === 'POST' && sub === '/api/v1/operations/feedback') {
+            const b = await requestBody(req);
+            const actor = resolvePortalActor(b);
+            return send(res, 201, recordEvaluationFeedback(db, b, actor));
+          }
         }
 
         // End-to-End World Fulfillment Pipeline (Owner Command Side)
@@ -1902,7 +2027,7 @@ export function createServer(options = {}) {
       if (req.method === 'GET' && path === '/api/admin/experiments') return send(res, 200, listExperiments(db));
       if (req.method === 'GET' && path === '/api/admin/audit') return send(res, 200, listAudit(db));
       if (req.method === 'GET' && path === '/api/admin/owner-password') {
-        return send(res, 200, getOwnerPasswordStatus(db, resolveVaultOwnerId(), { env: ownerPasswordEnv }));
+        return send(res, 200, ownerPasswordVault.getStatus(expectedOwnerUserId || undefined));
       }
       if (req.method === 'GET' && path === '/api/admin/dark-genomes') {
         return send(res, 200, {
@@ -1948,18 +2073,13 @@ export function createServer(options = {}) {
           return send(res, result.replayed ? 200 : 201, result);
         }
         if (path === '/api/admin/owner-password') {
-          const resVault = setOwnerPassword(
-            db,
-            {
-              ownerId: resolveVaultOwnerId(),
-              password: b.password,
-              currentPassword: b.currentPassword,
-              requireCurrentPassword: b.requireCurrentPassword === true,
-              actor: localOwner,
-            },
-            { env: ownerPasswordEnv },
-          );
-          return send(res, 200, resVault);
+          const outcome = ownerPasswordVault.setPassword({
+            actor: localOwner,
+            currentPassword: b.currentPassword,
+            password: b.password,
+            requireCurrentPassword: b.requireCurrentPassword === true,
+          });
+          return send(res, outcome.status, outcome.body);
         }
         if (path === '/api/admin/pilot-trio/provision') {
           return send(res, 201, provisionPilotTrio(db, { validityDays: b.validityDays, env: modelEnv }, { owner: localOwner }));

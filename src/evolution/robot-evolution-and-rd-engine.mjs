@@ -232,7 +232,7 @@ export function recordMissionPerformance(db, input, actor) {
       ? 0
       : all(
         db,
-        `SELECT outcome FROM robot_academic_experiences WHERE profile_id=? ORDER BY created_at DESC LIMIT 3`,
+        `SELECT outcome FROM robot_academic_experiences WHERE profile_id=? ORDER BY created_at DESC, rowid DESC LIMIT 3`,
         profileId,
       ).filter((r) => r.outcome !== 'SUCCESS').length;
 

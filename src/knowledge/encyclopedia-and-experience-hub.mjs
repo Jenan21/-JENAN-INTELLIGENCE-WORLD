@@ -211,6 +211,16 @@ export function ensureEncyclopediaAndExperienceSchema(db) {
     );
     CREATE INDEX IF NOT EXISTS idx_encyclopedia_articles_domain ON encyclopedia_articles(domain_key, status);
 
+    CREATE VIRTUAL TABLE IF NOT EXISTS encyclopedia_articles_fts USING fts5(
+      article_id UNINDEXED,
+      domain_key,
+      subdiscipline,
+      title,
+      summary,
+      tags,
+      tokenize='unicode61'
+    );
+
     CREATE TABLE IF NOT EXISTS encyclopedia_bundles (
       id TEXT PRIMARY KEY,
       specialization TEXT NOT NULL,
@@ -465,6 +475,42 @@ export function publishEncyclopediaArticle(db, input, actor, { env = process.env
   });
 }
 
+function upsertArticleFts(db, art) {
+  run(db, 'DELETE FROM encyclopedia_articles_fts WHERE article_id=?', art.id);
+  if (art.status !== 'APPROVED') return;
+  const tagsText = (() => {
+    try {
+      const arr = JSON.parse(art.tags_json || '[]');
+      return Array.isArray(arr) ? arr.join(' ') : '';
+    } catch {
+      return '';
+    }
+  })();
+  run(
+    db,
+    `INSERT INTO encyclopedia_articles_fts (article_id, domain_key, subdiscipline, title, summary, tags)
+     VALUES (?,?,?,?,?,?)`,
+    art.id,
+    art.domain_key,
+    art.subdiscipline || '',
+    art.title,
+    art.summary,
+    tagsText,
+  );
+}
+
+function buildSafeFtsQuery(rawQuery) {
+  const tokens = String(rawQuery || '')
+    .trim()
+    .replace(/["'`*():^~\\-]/g, ' ')
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2)
+    .slice(0, 10);
+  if (tokens.length === 0) return null;
+  return tokens.map((t) => `"${t}"*`).join(' AND ');
+}
+
 export function reviewEncyclopediaArticle(db, { articleId, decision }, reviewer) {
   ensureEncyclopediaAndExperienceSchema(db);
   requireRole(reviewer, ['SUPER_ADMIN', 'KNOWLEDGE_REVIEWER']);
@@ -480,13 +526,178 @@ export function reviewEncyclopediaArticle(db, { articleId, decision }, reviewer)
     }
     const ts = nowIso();
     run(db, `UPDATE encyclopedia_articles SET status=?, reviewer_id=?, reviewed_at=? WHERE id=?`, decision, reviewer.id, ts, art.id);
+    const updated = get(db, 'SELECT * FROM encyclopedia_articles WHERE id=?', art.id);
+    upsertArticleFts(db, updated);
     writeHubAudit(db, reviewer.id, `ENCYCLOPEDIA_ARTICLE_${decision}`, art.id, { domainKey: art.domain_key });
     return Object.freeze({ id: art.id, domainKey: art.domain_key, status: decision, reviewerId: reviewer.id, reviewedAt: ts });
   });
 }
 
+const FOUNDATIONAL_ENCYCLOPEDIA_ARTICLES = Object.freeze([
+  Object.freeze({
+    domainKey: 'programming-software-ai',
+    subdiscipline: 'distributed-systems',
+    title: 'هندسة العزل والتسامح مع الأعطال في الأنظمة السيادية الموزّعة',
+    summary: 'مبادئ Bulkhead Isolation وCircuit Breakers والتدقيق المشفّر لمنع انهيار الخدمات المتسلسل.',
+    content: 'تعتمد الأنظمة السيادية الحديثة على فصل أحواض التشغيل (Bulkheads) بحدود ذاكرة ومعالج وتخزين مستقلة مع قواطع دوائر (Circuit Breakers) وسجلات تدقيق متسلسلة بـ SHA-256.',
+    tags: ['architecture', 'bulkhead', 'circuit-breaker', 'distributed-systems', 'software'],
+    sourceRef: 'jenan:foundation:programming-software-ai:v1',
+  }),
+  Object.freeze({
+    domainKey: 'philosophy-logic-humanities',
+    subdiscipline: 'formal-logic',
+    title: 'المنهج العلمي الاستدلالي وضبط الافتراضات بلا تلفيق',
+    summary: 'قواعد التحقق المنطقي والفصل الصارم بين الدليل المثبت والافتراض الناقص في اتخاذ القرار.',
+    content: 'يُلزم المنهج العلمي المنضبط بالإفصاح عن البيانات المفقودة (NEEDS_DATA) وتوثيق سلسلة الاستدلال قبل إصدار أي توصية، مع رفض أي رقم غير مستند إلى مصدر أو معادلة حتمية.',
+    tags: ['logic', 'epistemology', 'verification', 'anti-fabrication', 'ethics'],
+    sourceRef: 'jenan:foundation:philosophy-logic-humanities:v1',
+  }),
+  Object.freeze({
+    domainKey: 'languages-linguistics',
+    subdiscipline: 'arabic-rhetoric',
+    title: 'معايير الكتابة العربية التنفيذية والتعريب الدقيق ثنائي اللغة',
+    summary: 'ضوابط الصياغة العربية الفصحى المعاصرة وتوحيد المصطلحات التقنية والمالية في التقارير الرسمية.',
+    content: 'تتطلب الوثائق التنفيذية العربية وضوح التراكيب، ودقة المصطلح المالي والقانوني، واتساق اتجاه RTL في الجداول والرسوم، مع الحفاظ على دقة الترجمة التقنية بين العربية والإنجليزية.',
+    tags: ['arabic', 'localization', 'rtl', 'technical-writing', 'bilingual'],
+    sourceRef: 'jenan:foundation:languages-linguistics:v1',
+  }),
+  Object.freeze({
+    domainKey: 'design-creative-ux',
+    subdiscipline: 'print-prepress-300dpi',
+    title: 'معايير الهوية البصرية والإنتاج الطباعي الاحترافي بدقة 300 DPI',
+    summary: 'ضبط الخطوط العربية المفتوحة والتباين البصري وهوامش القص والطباعة التجارية عالية الجودة.',
+    content: 'يشترط الإنتاج الطباعي الاحترافي دقة 300 DPI وهوامش أمان واضحة، مع اختيار خطوط عربية متناسقة (مثل Alexandria وIBM Plex وAmiri) وتباين لوني يحقق سهولة القراءة على الشاشة والورق.',
+    tags: ['design', 'typography', 'print', '300dpi', 'branding'],
+    sourceRef: 'jenan:foundation:design-creative-ux:v1',
+  }),
+  Object.freeze({
+    domainKey: 'marketing-advertising',
+    subdiscipline: 'performance-media',
+    title: 'هندسة الحملات الإعلانية وقياس العائد الحقيقي وتخصيص القنوات',
+    summary: 'إطار بناء الرسالة الإعلانية (Hook / Angle / CTA) وتتبع UTM وقياس ROAS وCAC بدقة.',
+    content: 'يرتكز التسويق الأدائي على اختبار زوايا إعلانية واضحة وربط كل حملة بمعرّفات UTM منضبطة وقياس تكلفة الاستحواذ CAC والعائد على الإنفاق الإعلاني ROAS دون مبالغة.',
+    tags: ['marketing', 'roas', 'cac', 'utm', 'performance-media', 'advertising'],
+    sourceRef: 'jenan:foundation:marketing-advertising:v1',
+  }),
+  Object.freeze({
+    domainKey: 'business-management',
+    subdiscipline: 'feasibility-studies',
+    title: 'تحليل الجدوى الاقتصادية وتشخيص تسرب الأرباح في المنشآت',
+    summary: 'منهجية تقييم صافي القيمة الحالية NPV ومعدل العائد الداخلي IRR وفترة الاسترداد ونقطة التعادل.',
+    content: 'تقوم دراسة الجدوى الحتمية على حساب NPV وIRR وفترة الاسترداد ونقطة التعادل وتحليل الحساسية للتدفقات النقدية، مع كشف البيع بالخسارة وهدر التشغيل عبر بيانات فعلية موثّقة.',
+    tags: ['feasibility', 'npv', 'irr', 'profit-leaks', 'operations', 'strategy'],
+    sourceRef: 'jenan:foundation:business-management:v1',
+  }),
+  Object.freeze({
+    domainKey: 'finance-accounting',
+    subdiscipline: 'zakat-tax-compliance',
+    title: 'الدقة المالية بـ Decimal والتحليل المحاسبي والامتثال الضريبي والزكوي',
+    summary: 'استخدام الحسابات العشرية الدقيقة لمنع أخطاء الفاصلة العائمة والالتزام بمعايير الفوترة الإلكترونية.',
+    content: 'يُمنع استخدام الفاصلة العائمة الثنائية في التسويات المالية وتُعتمد الدقة العشرية الثابتة (34 خانة) لحساب ضريبة القيمة المضافة 15% والزكاة 2.5% والهوامش والتدفقات النقدية.',
+    tags: ['finance', 'accounting', 'vat', 'zatca', 'zakat', 'decimal'],
+    sourceRef: 'jenan:foundation:finance-accounting:v1',
+  }),
+  Object.freeze({
+    domainKey: 'trading-markets',
+    subdiscipline: 'quantitative-risk',
+    title: 'إدارة المخاطر الكمية والانضباط التداولي في المحاكاة الورقية',
+    summary: 'ضوابط حجم المركز ووقف الخسارة ونسبة العائد للمخاطرة وفصل المحاكاة الورقية عن التنفيذ الحي.',
+    content: 'تُقيّم أي استراتيجية كمية بحد أقصى للمخاطرة في الصفقة الواحدة ومقياس السحب الأقصى (Max Drawdown) مع حظر تام للتنفيذ الحي قبل الاعتماد التنظيمي الكامل.',
+    tags: ['trading', 'risk-management', 'drawdown', 'paper-trading', 'quant'],
+    sourceRef: 'jenan:foundation:trading-markets:v1',
+  }),
+  Object.freeze({
+    domainKey: 'sales-negotiation',
+    subdiscipline: 'pricing-margins',
+    title: 'هندسة التسعير وإدارة قمع التحويل والتفاوض التجاري المنضبط',
+    summary: 'تحويل متطلبات المنشآت إلى عروض قيمة دقيقة مع حماية هامش المساهمة ومنع الخصومات العشوائية.',
+    content: 'يبدأ التفاوض التجاري المحترف بتحديد تكلفة التقديم وحد الهامش الأدنى، وربط كل مرحلة في قمع المبيعات بمؤشر تحويل قابل للقياس ومراجعة أسباب فقدان الفرص.',
+    tags: ['sales', 'pricing', 'funnel', 'negotiation', 'margins'],
+    sourceRef: 'jenan:foundation:sales-negotiation:v1',
+  }),
+  Object.freeze({
+    domainKey: 'law-governance-compliance',
+    subdiscipline: 'data-privacy-pdpl',
+    title: 'حماية البيانات الشخصية (PDPL) والحوكمة التنظيمية وتقليل البيانات',
+    summary: 'قواعد منع تسرب البيانات الشخصية PII وإلزام التنقيح المسبق قبل إرسال أي حمولة تحليلية.',
+    content: 'يفرض مبدأ تقليل البيانات تنقيح المعرّفات الشخصية والمصرفية (الهوية، الجوال، البريد، IBAN) قبل أي معالجة تحليلية، مع توثيق صلاحيات الوصول وسجلات التدقيق غير القابلة للتلاعب.',
+    tags: ['law', 'pdpl', 'privacy', 'zero-pii', 'governance', 'compliance'],
+    sourceRef: 'jenan:foundation:law-governance-compliance:v1',
+  }),
+  Object.freeze({
+    domainKey: 'cybersecurity-defense',
+    subdiscipline: 'applied-cryptography',
+    title: 'التشفير التطبيقي AES-256-GCM وتوقيع Ed25519 والدفاع بعمق',
+    summary: 'حماية الأسرار بـ Envelope Encryption مع AAD سياقي وتدوير المفاتيح وعزل الامتيازات.',
+    content: 'تُختم السجلات الحساسة بمظاريف AES-256-GCM مرتبطة بسياق الجدول والحقل (AAD) وتُوقّع الشهادات بـ Ed25519، مع فصل قواعد بيانات المناعة عن قواعد التطبيق وتدوير المفاتيح دون فقدان التحقق.',
+    tags: ['security', 'aes-gcm', 'ed25519', 'zero-trust', 'cryptography', 'appsec'],
+    sourceRef: 'jenan:foundation:cybersecurity-defense:v1',
+  }),
+  Object.freeze({
+    domainKey: 'sciences-math-engineering',
+    subdiscipline: 'gis-spatial-analysis',
+    title: 'الذكاء المكاني ونطاقات الجذب Kontur H3 وتحليل المواقع التجارية',
+    summary: 'حساب مسافات Haversine الدقيقة وتحليل الكثافة السكانية والمنافسة على شبكة H3 السداسية.',
+    content: 'يجمع الذكاء المكاني بين حساب المسافات الحتمي بدقة 34 رقمًا وتحليل خلايا Kontur H3 السداسية لتقدير الكثافة السكانية وتشبع المنافسين قبل قرار افتتاح الفروع.',
+    tags: ['gis', 'spatial', 'h3', 'kontur', 'haversine', 'catchment'],
+    sourceRef: 'jenan:foundation:sciences-math-engineering:v1',
+  }),
+]);
+
 /**
- * Ported from `jenanbiz1-git/services/data-center/discovery.ts`:
+ * Explicitly seeds 12 vetted, zero-PII foundational reference articles (1 per master encyclopedia domain)
+ * using dual maker-checker approval (`owner` drafts -> independent `reviewer` approves) & FTS5 indexing.
+ * Idempotent: skips any domain that already has a foundational article (`source_ref` match).
+ */
+export function seedFoundationalEncyclopediaArticles(
+  db,
+  { owner, reviewer },
+  { env = process.env } = {},
+) {
+  ensureEncyclopediaAndExperienceSchema(db);
+  requireRole(owner, ['SUPER_ADMIN']);
+  requireRole(reviewer, ['SUPER_ADMIN', 'KNOWLEDGE_REVIEWER']);
+  if (owner.id === reviewer.id) {
+    throw new DomainError('Independent reviewer required to approve foundational encyclopedia articles', 403);
+  }
+  return transact(db, () => {
+    seedMasterEncyclopediaDomains(db, owner);
+    let created = 0;
+    let skipped = 0;
+    const articleIds = [];
+    for (const spec of FOUNDATIONAL_ENCYCLOPEDIA_ARTICLES) {
+      const existing = get(
+        db,
+        `SELECT id, status FROM encyclopedia_articles WHERE domain_key=? AND source_ref=?`,
+        spec.domainKey,
+        spec.sourceRef,
+      );
+      if (existing) {
+        if (existing.status === 'APPROVED') {
+          const full = get(db, 'SELECT * FROM encyclopedia_articles WHERE id=?', existing.id);
+          upsertArticleFts(db, full);
+        }
+        skipped += 1;
+        articleIds.push(existing.id);
+        continue;
+      }
+      const drafted = publishEncyclopediaArticle(db, spec, owner, { env });
+      reviewEncyclopediaArticle(db, { articleId: drafted.id, decision: 'APPROVED' }, reviewer);
+      created += 1;
+      articleIds.push(drafted.id);
+    }
+    return Object.freeze({
+      totalDomainsCovered: FOUNDATIONAL_ENCYCLOPEDIA_ARTICLES.length,
+      created,
+      skipped,
+      approvedArticlesTotal: get(db, `SELECT COUNT(*) AS n FROM encyclopedia_articles WHERE status='APPROVED'`).n,
+      articleIds: Object.freeze(articleIds),
+    });
+  });
+}
+
+/**
+ * Ported from `jenanbiz1-git/services/data-center/discovery.ts` and upgraded with SQLite FTS5 BM25:
  * Deterministic discovery of APPROVED in-force encyclopedia articles without ever revealing hidden/draft/expired entries.
  */
 export function discoverKnowledgeResources(db, query = {}, { env = process.env } = {}) {
@@ -497,7 +708,7 @@ export function discoverKnowledgeResources(db, query = {}, { env = process.env }
   const limit = Math.max(1, Math.min(100, Number(query?.limit) || 20));
   const includeContent = query?.includeContent === true;
 
-  const mapArticle = (r) =>
+  const mapArticle = (r, rankScore = null) =>
     Object.freeze({
       id: r.id,
       domainKey: r.domain_key,
@@ -520,6 +731,7 @@ export function discoverKnowledgeResources(db, query = {}, { env = process.env }
       geographyCodes: JSON.parse(r.geography_codes_json),
       contentChecksum: r.content_checksum,
       reviewedAt: r.reviewed_at,
+      ...(rankScore !== null ? { relevanceScore: Number(Math.abs(rankScore).toFixed(6)) } : {}),
     });
 
   if (Array.isArray(query?.articleIds) && query.articleIds.length > 0) {
@@ -544,9 +756,44 @@ export function discoverKnowledgeResources(db, query = {}, { env = process.env }
 
   const domainKeys = Array.isArray(query?.domainKeys) ? query.domainKeys.map((d) => String(d).toLowerCase()) : [];
   const geoFilter = Array.isArray(query?.geographyCodes) ? query.geographyCodes.map((g) => String(g).toUpperCase()) : [];
-  const search = String(query?.query || '').trim().toLowerCase();
+  const search = String(query?.query || '').trim();
+  const searchLower = search.toLowerCase();
 
-  const rows = all(db, `SELECT * FROM encyclopedia_articles WHERE status='APPROVED' ORDER BY reviewed_at DESC, id ASC`);
+  let searchEngine = 'indexed_scan';
+  let rows = [];
+  const ftsQuery = search ? buildSafeFtsQuery(search) : null;
+  if (ftsQuery) {
+    try {
+      // Lazily ensure any pre-existing APPROVED rows (e.g., from legacy DBs) are present in FTS5
+      const ftsCount = get(db, 'SELECT COUNT(*) AS n FROM encyclopedia_articles_fts')?.n ?? 0;
+      const approvedCount = get(db, `SELECT COUNT(*) AS n FROM encyclopedia_articles WHERE status='APPROVED'`)?.n ?? 0;
+      if (ftsCount < approvedCount) {
+        const missing = all(db, `SELECT * FROM encyclopedia_articles WHERE status='APPROVED'`);
+        for (const item of missing) upsertArticleFts(db, item);
+      }
+      const ftsRows = all(
+        db,
+        `SELECT a.*, bm25(encyclopedia_articles_fts) AS fts_rank
+         FROM encyclopedia_articles_fts f
+         JOIN encyclopedia_articles a ON a.id = f.article_id
+         WHERE a.status='APPROVED' AND encyclopedia_articles_fts MATCH ?
+         ORDER BY fts_rank ASC, a.reviewed_at DESC`,
+        ftsQuery,
+      );
+      if (ftsRows.length > 0) {
+        rows = ftsRows;
+        searchEngine = 'sqlite_fts5_bm25';
+      }
+    } catch {
+      rows = [];
+    }
+  }
+
+  if (rows.length === 0) {
+    rows = all(db, `SELECT * FROM encyclopedia_articles WHERE status='APPROVED' ORDER BY reviewed_at DESC, id ASC`);
+    if (search) searchEngine = 'substring_fallback';
+  }
+
   const matched = [];
   for (const r of rows) {
     if (domainKeys.length > 0 && !domainKeys.includes(r.domain_key)) continue;
@@ -557,16 +804,17 @@ export function discoverKnowledgeResources(db, query = {}, { env = process.env }
       // Never turn "unknown coverage" into worldwide match!
       if (geos.length === 0 || !geoFilter.some((g) => geos.includes(g))) continue;
     }
-    if (search) {
+    if (searchLower && searchEngine !== 'sqlite_fts5_bm25') {
       const hay = `${r.title} ${r.summary} ${r.tags_json} ${r.subdiscipline || ''} ${r.domain_key}`.toLowerCase();
-      if (!hay.includes(search)) continue;
+      if (!hay.includes(searchLower)) continue;
     }
-    matched.push(mapArticle(r));
+    matched.push(mapArticle(r, typeof r.fts_rank === 'number' ? r.fts_rank : null));
   }
 
   return Object.freeze({
     mode: 'BY_DOMAIN',
     policy: 'dc-version-selection-v1',
+    searchEngine,
     asOf: asOfIso,
     status: matched.length > 0 ? 'FOUND' : 'NOT_AVAILABLE',
     totalMatched: matched.length,

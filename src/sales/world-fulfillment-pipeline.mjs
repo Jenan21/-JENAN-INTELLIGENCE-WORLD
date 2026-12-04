@@ -437,15 +437,36 @@ export function executeFactoryAndAcademyFulfillment(
 
     const ts = nowIso();
     if (row.order_kind === 'TASK') {
+      const worldLower = String(row.requesting_world || '').toLowerCase();
+      const deptLower = String(row.target_department || '').toLowerCase();
+      const resolvedPool =
+        worldLower === 'software' || deptLower.includes('software') || deptLower.includes('doc') || deptLower.includes('pdf')
+          ? 'software'
+          : deptLower.includes('design') || deptLower.includes('brand') || deptLower.includes('creative')
+            ? 'design'
+            : worldLower === 'marketing' || deptLower.includes('market') || deptLower.includes('social') || deptLower.includes('ads')
+              ? 'marketing'
+              : deptLower.includes('map') || deptLower.includes('spatial') || deptLower.includes('geo')
+                ? 'spatial-maps'
+                : 'business-analysis';
+
       const assigned = createTaskAssignment(
         db,
         {
           world: row.requesting_world,
           department: row.target_department,
-          executorType: 'ENGINE_POOL',
-          executorRef: 'business-analysis',
+          targetKind: 'ENGINE_POOL',
+          targetRef: resolvedPool,
+          poolName: resolvedPool,
           title: row.title,
-          description: row.description,
+          payload: {
+            orderId: row.id,
+            orderNumber: row.order_number,
+            requestingWorld: row.requesting_world,
+            targetDepartment: row.target_department,
+            specialization: row.specialization,
+            summary: row.description,
+          },
           priority: row.priority === 'URGENT' ? 'CRITICAL' : row.priority,
           idempotencyKey: `fulf-task:${row.id}`,
         },
@@ -460,6 +481,7 @@ export function executeFactoryAndAcademyFulfillment(
       );
       writeFulfAudit(db, row.id, actor.id, 'FULFILLMENT_TASK_ROUTED', {
         taskAssignmentId: assigned.assignment.id,
+        poolName: resolvedPool,
       });
       return Object.freeze({
         order: formatFulfillmentOrder(get(db, 'SELECT * FROM world_fulfillment_orders WHERE id=?', row.id)),

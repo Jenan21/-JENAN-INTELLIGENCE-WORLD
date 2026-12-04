@@ -179,6 +179,46 @@ export const MANAGED_ENCRYPTED_TARGETS = Object.freeze([
     domain: 'crypto-sniper-corps',
     fields: Object.freeze(['details_json']),
   }),
+  Object.freeze({
+    key: 'crypto_authority_keys',
+    table: 'crypto_authority_keys',
+    idColumn: 'id',
+    worldColumn: null,
+    defaultWorld: 'intelligence',
+    domain: 'crypto-authority-keys',
+    fields: Object.freeze(['private_key_pem_sealed']),
+  }),
+  Object.freeze({
+    key: 'crypto_robot_identities',
+    table: 'crypto_robot_identities',
+    idColumn: 'id',
+    worldColumn: 'world',
+    defaultWorld: 'intelligence',
+    domain: 'crypto-robot-identities',
+    fields: Object.freeze(['private_key_pem_sealed']),
+  }),
+  Object.freeze({
+    key: 'owner_credentials',
+    table: 'owner_credentials',
+    idColumn: 'owner_id',
+    worldColumn: null,
+    defaultWorld: 'intelligence',
+    domain: 'owner-credentials',
+    fields: Object.freeze(['password_hash']),
+  }),
+  Object.freeze({
+    key: 'owner_password_vault',
+    table: 'owner_password_vault',
+    store: 'security',
+    encoding: 'json_envelope',
+    idColumn: 'owner_id',
+    worldColumn: null,
+    defaultWorld: 'intelligence',
+    domain: 'owner_password_vault',
+    aadField: 'hash_record',
+    encryptedFlagColumn: 'encrypted_at_rest',
+    fields: Object.freeze(['stored_payload']),
+  }),
 ]);
 
 function requireOwner(actor) {
@@ -286,8 +326,23 @@ function selectTargets(tablesFilter = null) {
   return MANAGED_ENCRYPTED_TARGETS.filter((t) => set.has(t.key) || set.has(t.table));
 }
 
-function parseFieldEnvelope(raw) {
+function resolveTargetDb(target, db, securityDb = null) {
+  if (target.store === 'security') return securityDb || db;
+  return db;
+}
+
+function parseFieldEnvelope(raw, encoding = 'prefixed_text') {
   if (typeof raw !== 'string') return { kind: 'null' };
+  if (encoding === 'json_envelope') {
+    try {
+      const parsed = JSON.parse(raw);
+      if (isEnvelope(parsed)) return { kind: 'envelope', envelope: parsed };
+      if (claimsEnvelope(parsed)) return { kind: 'malformed' };
+      return { kind: 'plaintext', value: parsed };
+    } catch {
+      return { kind: 'malformed' };
+    }
+  }
   if (!isEncryptedField(raw)) return { kind: 'plaintext', value: raw };
   try {
     const parsed = JSON.parse(raw.slice(ENCRYPTED_FIELD_PREFIX.length));
@@ -300,10 +355,10 @@ function parseFieldEnvelope(raw) {
 }
 
 /**
- * Inspects encryption posture across ALL managed Intelligence World tables without
- * decrypting or exposing any plaintext, ciphertext, or key bytes.
+ * Inspects encryption posture across ALL managed Intelligence World tables (including
+ * Ed25519 private keys & owner password vault) without exposing plaintext or key bytes.
  */
-export function inspectEncryptionCenterStatus(db, { env = process.env, tables = null } = {}) {
+export function inspectEncryptionCenterStatus(db, { env = process.env, tables = null, securityDb = null } = {}) {
   ensureEncryptionCenterSchema(db);
   const cfg = readFactoryEncryptionConfig(env);
   const targets = selectTargets(tables);
@@ -316,9 +371,10 @@ export function inspectEncryptionCenterStatus(db, { env = process.env, tables = 
   const perTable = [];
 
   for (const t of targets) {
-    if (!tableExists(db, t.table)) continue;
+    const targetDb = resolveTargetDb(t, db, securityDb);
+    if (!targetDb || !tableExists(targetDb, t.table)) continue;
     const cols = [t.idColumn, ...(t.worldColumn ? [t.worldColumn] : []), ...t.fields];
-    const rows = all(db, `SELECT ${cols.join(', ')} FROM ${t.table}`);
+    const rows = all(targetDb, `SELECT ${cols.join(', ')} FROM ${t.table}`);
     let tPlain = 0;
     let tEnc = 0;
     let tMal = 0;
@@ -328,7 +384,7 @@ export function inspectEncryptionCenterStatus(db, { env = process.env, tables = 
         const val = row[f];
         if (val === null || val === undefined) continue;
         totalFields += 1;
-        const parsed = parseFieldEnvelope(val);
+        const parsed = parseFieldEnvelope(val, t.encoding);
         if (parsed.kind === 'plaintext') {
           plaintextFields += 1;
           tPlain += 1;
@@ -362,6 +418,8 @@ export function inspectEncryptionCenterStatus(db, { env = process.env, tables = 
       byKey: [...byKeyMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([keyId, fields]) => Object.freeze({ keyId, fields })),
     }),
     identities: Object.freeze({
+      activeAuthorityKeys: get(db, `SELECT COUNT(*) AS n FROM crypto_authority_keys WHERE status='ACTIVE'`).n,
+      rotatedAuthorityKeys: get(db, `SELECT COUNT(*) AS n FROM crypto_authority_keys WHERE status='ROTATED'`).n,
       activeRobotIdentities: get(db, `SELECT COUNT(*) AS n FROM crypto_robot_identities WHERE status='ACTIVE'`).n,
       revokedRobotIdentities: get(db, `SELECT COUNT(*) AS n FROM crypto_robot_identities WHERE status='REVOKED'`).n,
       signedAttestations: get(db, `SELECT COUNT(*) AS n FROM crypto_signed_attestations`).n,
@@ -374,7 +432,7 @@ export function inspectEncryptionCenterStatus(db, { env = process.env, tables = 
  * Authenticates & decrypts every sealed field across all managed tables using its exact contextual AAD,
  * proving the active KeyRing can open all encrypted records cleanly.
  */
-export function verifyEncryptedRecords(db, { env = process.env, tables = null } = {}) {
+export function verifyEncryptedRecords(db, { env = process.env, tables = null, securityDb = null } = {}) {
   ensureEncryptionCenterSchema(db);
   const cfg = readFactoryEncryptionConfig(env);
   const targets = selectTargets(tables);
@@ -385,9 +443,10 @@ export function verifyEncryptedRecords(db, { env = process.env, tables = null } 
   const failedIds = [];
 
   for (const t of targets) {
-    if (!tableExists(db, t.table)) continue;
+    const targetDb = resolveTargetDb(t, db, securityDb);
+    if (!targetDb || !tableExists(targetDb, t.table)) continue;
     const cols = [t.idColumn, ...(t.worldColumn ? [t.worldColumn] : []), ...t.fields];
-    const rows = all(db, `SELECT ${cols.join(', ')} FROM ${t.table}`);
+    const rows = all(targetDb, `SELECT ${cols.join(', ')} FROM ${t.table}`);
     for (const row of rows) {
       const world = (t.worldColumn && row[t.worldColumn]) || t.defaultWorld;
       const rowId = String(row[t.idColumn]);
@@ -395,7 +454,7 @@ export function verifyEncryptedRecords(db, { env = process.env, tables = null } 
         const val = row[f];
         if (val === null || val === undefined) continue;
         examined += 1;
-        const parsed = parseFieldEnvelope(val);
+        const parsed = parseFieldEnvelope(val, t.encoding);
         if (parsed.kind === 'plaintext') {
           plaintext += 1;
           continue;
@@ -407,9 +466,13 @@ export function verifyEncryptedRecords(db, { env = process.env, tables = null } 
         }
         try {
           if (!cfg.ring) throw new EnvelopeError('KEY_UNAVAILABLE');
-          const aad = factoryRecordAad(world, t.domain, rowId, f);
+          const aad = factoryRecordAad(world, t.domain, rowId, t.aadField || f);
           const opened = openEnvelope(parsed.envelope, aad, cfg.ring);
-          if (typeof opened !== 'string') throw new EnvelopeError('ENVELOPE_MALFORMED');
+          if (t.encoding === 'json_envelope') {
+            if (!opened || typeof opened !== 'object') throw new EnvelopeError('ENVELOPE_MALFORMED');
+          } else if (typeof opened !== 'string') {
+            throw new EnvelopeError('ENVELOPE_MALFORMED');
+          }
           readable += 1;
         } catch (err) {
           const code = err instanceof EnvelopeError ? err.code : 'VERIFY_ERROR';
@@ -433,7 +496,12 @@ export function verifyEncryptedRecords(db, { env = process.env, tables = null } 
 /**
  * Encrypts pre-existing plaintext rows under the active KeyRing (supports dry-run `apply: false`).
  */
-export function encryptPlaintextRecords(db, { tables = null, apply = false, operator = null } = {}, actor, { env = process.env } = {}) {
+export function encryptPlaintextRecords(
+  db,
+  { tables = null, apply = false, operator = null } = {},
+  actor,
+  { env = process.env, securityDb = null } = {},
+) {
   ensureEncryptionCenterSchema(db);
   requireOwner(actor);
   const cfg = readFactoryEncryptionConfig(env);
@@ -450,23 +518,32 @@ export function encryptPlaintextRecords(db, { tables = null, apply = false, oper
 
   return transact(db, () => {
     for (const t of targets) {
-      if (!tableExists(db, t.table)) continue;
+      const targetDb = resolveTargetDb(t, db, securityDb);
+      if (!targetDb || !tableExists(targetDb, t.table)) continue;
       const cols = [t.idColumn, ...(t.worldColumn ? [t.worldColumn] : []), ...t.fields];
-      const rows = all(db, `SELECT ${cols.join(', ')} FROM ${t.table}`);
+      const rows = all(targetDb, `SELECT ${cols.join(', ')} FROM ${t.table}`);
       for (const row of rows) {
         const world = (t.worldColumn && row[t.worldColumn]) || t.defaultWorld;
         const rowId = String(row[t.idColumn]);
         for (const f of t.fields) {
           const val = row[f];
-          if (typeof val !== 'string' || isEncryptedField(val)) continue;
+          if (typeof val !== 'string') continue;
+          const parsed = parseFieldEnvelope(val, t.encoding);
+          if (parsed.kind !== 'plaintext') continue;
           examined += 1;
           if (!apply) {
             changed += 1;
             continue;
           }
-          const aad = factoryRecordAad(world, t.domain, rowId, f);
-          const sealed = ENCRYPTED_FIELD_PREFIX + JSON.stringify(sealEnvelope(val, aad, cfg.ring));
-          const res = run(db, `UPDATE ${t.table} SET ${f}=? WHERE ${t.idColumn}=? AND ${f}=?`, sealed, rowId, val);
+          const aad = factoryRecordAad(world, t.domain, rowId, t.aadField || f);
+          const sealed =
+            t.encoding === 'json_envelope'
+              ? JSON.stringify(sealEnvelope(parsed.value, aad, cfg.ring))
+              : ENCRYPTED_FIELD_PREFIX + JSON.stringify(sealEnvelope(val, aad, cfg.ring));
+          const sql = t.encryptedFlagColumn
+            ? `UPDATE ${t.table} SET ${f}=?, ${t.encryptedFlagColumn}=1 WHERE ${t.idColumn}=? AND ${f}=?`
+            : `UPDATE ${t.table} SET ${f}=? WHERE ${t.idColumn}=? AND ${f}=?`;
+          const res = run(targetDb, sql, sealed, rowId, val);
           if (res.changes === 1) changed += 1;
           else skipped += 1;
         }
@@ -486,13 +563,14 @@ export function encryptPlaintextRecords(db, { tables = null, apply = false, oper
 }
 
 /**
- * Rotates sealed records to a target key in the KeyRing (`rewrap` = fast DEK rewrap; `reencrypt` = fresh random DEK).
+ * Rotates sealed records to a target key in the KeyRing (`rewrap` = fast DEK rewrap; `reencrypt` = fresh random DEK)
+ * across ALL managed tables, including Ed25519 private keys & owner password vault (`securityDb`).
  */
 export function rotateEncryptionKeys(
   db,
   { toKeyId = null, reencrypt = false, tables = null, apply = false, operator = null } = {},
   actor,
-  { env = process.env } = {},
+  { env = process.env, securityDb = null } = {},
 ) {
   ensureEncryptionCenterSchema(db);
   requireOwner(actor);
@@ -513,16 +591,18 @@ export function rotateEncryptionKeys(
 
   return transact(db, () => {
     for (const t of targets) {
-      if (!tableExists(db, t.table)) continue;
+      const targetDb = resolveTargetDb(t, db, securityDb);
+      if (!targetDb || !tableExists(targetDb, t.table)) continue;
       const cols = [t.idColumn, ...(t.worldColumn ? [t.worldColumn] : []), ...t.fields];
-      const rows = all(db, `SELECT ${cols.join(', ')} FROM ${t.table}`);
+      const rows = all(targetDb, `SELECT ${cols.join(', ')} FROM ${t.table}`);
       for (const row of rows) {
         const world = (t.worldColumn && row[t.worldColumn]) || t.defaultWorld;
         const rowId = String(row[t.idColumn]);
         for (const f of t.fields) {
           const val = row[f];
-          if (typeof val !== 'string' || !isEncryptedField(val)) continue;
-          const parsed = parseFieldEnvelope(val);
+          if (typeof val !== 'string') continue;
+          const parsed = parseFieldEnvelope(val, t.encoding);
+          if (parsed.kind === 'plaintext') continue;
           if (parsed.kind !== 'envelope') {
             failed += 1;
             if (failedIds.length < MAX_REPORTED_IDS) failedIds.push(`${t.table}:${rowId}:${f}`);
@@ -531,7 +611,7 @@ export function rotateEncryptionKeys(
           if (!reencrypt && parsed.envelope.kid === targetKey) continue;
           examined += 1;
           try {
-            const aad = factoryRecordAad(world, t.domain, rowId, f);
+            const aad = factoryRecordAad(world, t.domain, rowId, t.aadField || f);
             const nextEnv = reencrypt
               ? reencryptEnvelope(parsed.envelope, aad, cfg.ring, targetKey)
               : rewrapEnvelope(parsed.envelope, aad, cfg.ring, targetKey);
@@ -539,8 +619,11 @@ export function rotateEncryptionKeys(
               changed += 1;
               continue;
             }
-            const nextVal = ENCRYPTED_FIELD_PREFIX + JSON.stringify(nextEnv);
-            const res = run(db, `UPDATE ${t.table} SET ${f}=? WHERE ${t.idColumn}=? AND ${f}=?`, nextVal, rowId, val);
+            const nextVal =
+              t.encoding === 'json_envelope'
+                ? JSON.stringify(nextEnv)
+                : ENCRYPTED_FIELD_PREFIX + JSON.stringify(nextEnv);
+            const res = run(targetDb, `UPDATE ${t.table} SET ${f}=? WHERE ${t.idColumn}=? AND ${f}=?`, nextVal, rowId, val);
             if (res.changes === 1) changed += 1;
             else skipped += 1;
           } catch {
@@ -597,6 +680,68 @@ function ensureSovereignAuthorityKey(db, actor, env = process.env) {
   );
   writeCryptoAudit(db, actor.id, 'SOVEREIGN_AUTHORITY_KEY_INITIALIZED', { keyId: id, fingerprint });
   return get(db, 'SELECT * FROM crypto_authority_keys WHERE id=?', id);
+}
+
+/**
+ * Cleanly rotates the active Ed25519 Sovereign Authority signing keypair.
+ * Previous authority keys are marked `ROTATED` (never deleted) so all historical
+ * signed attestations remain cryptographically verifiable forever.
+ */
+export function rotateSovereignAuthorityKey(
+  db,
+  actor,
+  { env = process.env, reason = 'Scheduled Ed25519 authority key rotation' } = {},
+) {
+  ensureEncryptionCenterSchema(db);
+  requireOwner(actor);
+  return transact(db, () => {
+    const previous = get(db, `SELECT id, fingerprint_sha256 FROM crypto_authority_keys WHERE key_role='SOVEREIGN_AUTHORITY' AND status='ACTIVE'`);
+    if (previous) {
+      run(db, `UPDATE crypto_authority_keys SET status='ROTATED' WHERE id=?`, previous.id);
+    }
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519', {
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+    const id = randomUUID();
+    const fingerprint = sha256Hex(publicKey);
+    const ts = nowIso();
+    const sealedPriv = sealTextField(privateKey, {
+      world: 'intelligence',
+      domain: 'crypto-authority-keys',
+      rowId: id,
+      field: 'private_key_pem_sealed',
+      env,
+    });
+    run(
+      db,
+      `INSERT INTO crypto_authority_keys (id, key_role, algorithm, public_key_pem, private_key_pem_sealed, fingerprint_sha256, status, created_by, created_at)
+       VALUES (?,'SOVEREIGN_AUTHORITY','Ed25519',?,?,?,'ACTIVE',?,?)`,
+      id,
+      publicKey,
+      sealedPriv,
+      fingerprint,
+      actor.id,
+      ts,
+    );
+    const summary = {
+      previousKeyId: previous?.id ?? null,
+      previousFingerprint: previous?.fingerprint_sha256 ?? null,
+      newKeyId: id,
+      newFingerprint: fingerprint,
+      reason: String(reason || '').slice(0, 240),
+    };
+    writeCryptoAudit(db, actor.id, 'SOVEREIGN_AUTHORITY_KEY_ROTATED', summary);
+    return Object.freeze({
+      keyId: id,
+      algorithm: 'Ed25519',
+      fingerprintSha256: fingerprint,
+      publicKeyPem: publicKey,
+      previousKeyId: previous?.id ?? null,
+      status: 'ACTIVE',
+      createdAt: ts,
+    });
+  });
 }
 
 /**

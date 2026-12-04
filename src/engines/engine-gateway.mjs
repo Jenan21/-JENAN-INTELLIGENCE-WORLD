@@ -60,7 +60,7 @@ import {
 } from './business-analysis/index.mjs';
 import {
   SPATIAL_MAPS_CATALOG,
-  executeSpatialMapsEngine,
+  executeSpatialMapsEngineAsync,
 } from './spatial-maps/index.mjs';
 
 const DEFAULT_ENGINE_STORAGE_ROOT = fileURLToPath(new URL('../../data/world-engines', import.meta.url));
@@ -792,7 +792,7 @@ export async function executeEngineJob(
         if (BUSINESS_ANALYSIS_CATALOG[engine]) {
           raw = executeBusinessAnalysisEngine(engine, operation, scopedPayload).output;
         } else if (SPATIAL_MAPS_CATALOG[engine]) {
-          raw = executeSpatialMapsEngine(engine, operation, scopedPayload).output;
+          raw = (await executeSpatialMapsEngineAsync(engine, operation, scopedPayload, { env, fetchImpl })).output;
         } else {
           throw new DomainError(`Unhandled engine: ${engine}`, 500);
         }

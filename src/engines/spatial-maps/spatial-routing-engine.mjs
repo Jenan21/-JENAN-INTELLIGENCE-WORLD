@@ -140,3 +140,161 @@ export function runSpatialRouting(operation = 'haversineRoute', payload = {}) {
 
   throw new DomainError(`Unsupported spatial-routing operation: ${op}`, 400);
 }
+
+function assertSafeRoutingBaseUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new DomainError('Invalid JENAN_ROUTING_PROVIDER_URL', 500);
+  }
+  const isLoopback = parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '[::1]';
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLoopback)) {
+    throw new DomainError('JENAN_ROUTING_PROVIDER_URL must use HTTPS (or loopback HTTP)', 500);
+  }
+  return parsed.toString().replace(/\/+$/, '');
+}
+
+/**
+ * Async live routing dispatch for `roadTravelRoute` & `isochrone` backed by
+ * configured Valhalla or OSRM providers. Never fabricates travel times or polygons
+ * when unconfigured — honestly returns `unavailable / Awaiting Provider`.
+ */
+export async function runSpatialRoutingLive(
+  operation = 'roadTravelRoute',
+  payload = {},
+  { env = process.env, fetchImpl = globalThis.fetch, timeoutMs = 10_000 } = {},
+) {
+  assertSovereignSanitizedPayload(payload, { context: 'spatial-routing' });
+  const op = typeof operation === 'string' ? operation.trim() : 'roadTravelRoute';
+  if (op === 'haversineRoute' || op === 'distanceMatrix') {
+    return runSpatialRouting(op, payload);
+  }
+  if (op !== 'roadTravelRoute' && op !== 'isochrone') {
+    throw new DomainError(`Unsupported spatial-routing operation: ${op}`, 400);
+  }
+
+  const config = readRoutingProviderConfig(env);
+  if (!config.configured) {
+    return runSpatialRouting(op, payload);
+  }
+  if (typeof fetchImpl !== 'function') {
+    throw new DomainError('HTTP fetch implementation unavailable for live routing dispatch', 500);
+  }
+
+  const baseUrl = assertSafeRoutingBaseUrl(config.baseUrl);
+  const apiKey = String(env.JENAN_ROUTING_API_KEY || '').trim();
+  const headers = {
+    'content-type': 'application/json',
+    accept: 'application/json',
+    ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+  };
+
+  if (op === 'roadTravelRoute') {
+    if (!Array.isArray(payload.waypoints) || payload.waypoints.length < 2) {
+      throw new DomainError('waypoints array with at least 2 points is required', 400);
+    }
+    const pts = payload.waypoints.map((wp, idx) => validateLatLng(wp?.lat, wp?.lng, `waypoints[${idx}]`));
+    if (config.provider === 'valhalla') {
+      const costing = ['auto', 'pedestrian', 'bicycle', 'truck'].includes(payload.costing) ? payload.costing : 'auto';
+      const resp = await fetchImpl(`${baseUrl}/route`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          locations: pts.map((p) => ({ lat: p.lat, lon: p.lng })),
+          costing,
+          units: 'kilometers',
+        }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!resp?.ok) throw new DomainError(`Valhalla routing provider returned HTTP ${resp?.status || 502}`, 502);
+      const data = await resp.json();
+      const summary = data?.trip?.summary;
+      if (!summary || !Number.isFinite(Number(summary.time))) {
+        throw new DomainError('Valhalla returned invalid trip summary', 502);
+      }
+      return Object.freeze({
+        operation: op,
+        status: 'OK',
+        providerConfigured: true,
+        provider: 'valhalla',
+        costing,
+        roadDistanceKm: Number(Number(summary.length || 0).toFixed(4)),
+        roadDurationSeconds: Math.round(Number(summary.time)),
+        legsCount: Array.isArray(data?.trip?.legs) ? data.trip.legs.length : pts.length - 1,
+        provenance: buildDeterministicProvenance({ engineKey: ENGINE_KEY, engineVersion: ENGINE_VERSION, operation: op, inputs: payload }),
+      });
+    }
+    if (config.provider === 'osrm') {
+      const coords = pts.map((p) => `${p.lng},${p.lat}`).join(';');
+      const profile = ['driving', 'walking', 'cycling'].includes(payload.profile) ? payload.profile : 'driving';
+      const resp = await fetchImpl(`${baseUrl}/route/v1/${profile}/${coords}?overview=false`, {
+        method: 'GET',
+        headers: { accept: 'application/json', ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!resp?.ok) throw new DomainError(`OSRM routing provider returned HTTP ${resp?.status || 502}`, 502);
+      const data = await resp.json();
+      const route = data?.routes?.[0];
+      if (!route || !Number.isFinite(Number(route.duration))) {
+        throw new DomainError('OSRM returned no valid route', 502);
+      }
+      return Object.freeze({
+        operation: op,
+        status: 'OK',
+        providerConfigured: true,
+        provider: 'osrm',
+        profile,
+        roadDistanceKm: Number((Number(route.distance || 0) / 1000).toFixed(4)),
+        roadDurationSeconds: Math.round(Number(route.duration)),
+        legsCount: Array.isArray(route.legs) ? route.legs.length : pts.length - 1,
+        provenance: buildDeterministicProvenance({ engineKey: ENGINE_KEY, engineVersion: ENGINE_VERSION, operation: op, inputs: payload }),
+      });
+    }
+    throw new DomainError(`Unsupported JENAN_ROUTING_PROVIDER '${config.provider}' (expected 'valhalla' or 'osrm')`, 400);
+  }
+
+  // Isochrone (Valhalla native)
+  const center = validateLatLng(payload?.center?.lat ?? payload?.lat, payload?.center?.lng ?? payload?.lng, 'center');
+  const minutes = Array.isArray(payload.minutes) && payload.minutes.length > 0
+    ? payload.minutes.map((m) => Math.max(1, Math.min(120, Math.round(Number(m))))).slice(0, 4)
+    : [5, 10, 15];
+  if (config.provider !== 'valhalla') {
+    return Object.freeze({
+      operation: op,
+      status: 'unavailable',
+      state: 'Provider Does Not Support Isochrone',
+      providerConfigured: true,
+      provider: config.provider,
+      isochroneGeoJson: null,
+      provenance: buildDeterministicProvenance({ engineKey: ENGINE_KEY, engineVersion: ENGINE_VERSION, operation: op, inputs: payload }),
+    });
+  }
+  const costing = ['auto', 'pedestrian', 'bicycle'].includes(payload.costing) ? payload.costing : 'auto';
+  const resp = await fetchImpl(`${baseUrl}/isochrone`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      locations: [{ lat: center.lat, lon: center.lng }],
+      costing,
+      contours: minutes.map((time) => ({ time })),
+      polygons: true,
+    }),
+    redirect: 'error',
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!resp?.ok) throw new DomainError(`Valhalla isochrone provider returned HTTP ${resp?.status || 502}`, 502);
+  const geoJson = await resp.json();
+  return Object.freeze({
+    operation: op,
+    status: 'OK',
+    providerConfigured: true,
+    provider: 'valhalla',
+    costing,
+    minutes,
+    isochroneGeoJson: geoJson,
+    provenance: buildDeterministicProvenance({ engineKey: ENGINE_KEY, engineVersion: ENGINE_VERSION, operation: op, inputs: payload }),
+  });
+}

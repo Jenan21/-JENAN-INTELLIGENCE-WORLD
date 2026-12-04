@@ -27,13 +27,13 @@ services:
     environment:
       NODE_ENV: production
       JENAN_ENGINE_POOL: software
-      JENAN_ENGINES_BIND_HOST: "127.0.0.1"
+      JENAN_ENGINES_BIND_HOST: "0.0.0.0"
       JENAN_ENGINES_PORT: "4321"
       JENAN_ENGINES_MAX_CONCURRENCY: "6"
       JENAN_ENGINES_JOB_TIMEOUT_MS: "45000"
       JENAN_ENGINES_DB_PATH: /tmp/jenan-engine/software.sqlite
       JENAN_ENGINES_STORAGE_ROOT: /tmp/jenan-engine/artifacts
-      JENAN_IMMUNITY_DB_PATH: /run/jenan-immunity/immunity.sqlite
+      JENAN_IMMUNITY_DB_PATH: /run/jenan-immunity/world-immunity.sqlite
       JENAN_WORLD_IMMUNITY_ENFORCE: "1"
       JENAN_INTELLIGENCE_OWNER_USER_ID: "${JENAN_INTELLIGENCE_OWNER_USER_ID}"
       JENAN_POOL_OWNER_SECRET: "${JENAN_SOFTWARE_POOL_OWNER_SECRET}"
@@ -63,19 +63,20 @@ services:
     environment:
       NODE_ENV: production
       JENAN_ENGINE_POOL: design
-      JENAN_ENGINES_BIND_HOST: "127.0.0.1"
+      JENAN_ENGINES_BIND_HOST: "0.0.0.0"
       JENAN_ENGINES_PORT: "4322"
       JENAN_ENGINES_MAX_CONCURRENCY: "4"
       JENAN_ENGINES_JOB_TIMEOUT_MS: "60000"
-      JENAN_ENGINES_DB_PATH: /tmp/jenan-engine/design.sqlite
+      JENAN_ENGINES_DB_PATH: /var/lib/jenan-pool/design.sqlite
       JENAN_ENGINES_STORAGE_ROOT: /tmp/jenan-engine/artifacts
-      JENAN_IMMUNITY_DB_PATH: /run/jenan-immunity/immunity.sqlite
+      JENAN_IMMUNITY_DB_PATH: /run/jenan-immunity/world-immunity.sqlite
       JENAN_WORLD_IMMUNITY_ENFORCE: "1"
       JENAN_INTELLIGENCE_OWNER_USER_ID: "${JENAN_INTELLIGENCE_OWNER_USER_ID}"
       JENAN_POOL_OWNER_SECRET: "${JENAN_DESIGN_POOL_OWNER_SECRET}"
       JENAN_POOL_WORLD_TOKENS_JSON: "${JENAN_DESIGN_POOL_WORLD_TOKENS_JSON}"
       JENAN_POOL_WORLD_PERMISSIONS_JSON: "${JENAN_DESIGN_POOL_WORLD_PERMISSIONS_JSON:-${JENAN_WORLD_PERMISSIONS_JSON}}"
     volumes:
+      - jenan_design_pool_data:/var/lib/jenan-pool
       - jenan_immunity_ro:/run/jenan-immunity:ro
     networks:
       - engines_design_net
@@ -99,22 +100,23 @@ services:
     environment:
       NODE_ENV: production
       JENAN_ENGINE_POOL: marketing
-      JENAN_ENGINES_BIND_HOST: "127.0.0.1"
+      JENAN_ENGINES_BIND_HOST: "0.0.0.0"
       JENAN_ENGINES_PORT: "4323"
       JENAN_ENGINES_MAX_CONCURRENCY: "8"
       JENAN_ENGINES_JOB_TIMEOUT_MS: "30000"
-      JENAN_ENGINES_DB_PATH: /tmp/jenan-engine/marketing.sqlite
+      JENAN_ENGINES_DB_PATH: /var/lib/jenan-pool/marketing.sqlite
       JENAN_ENGINES_STORAGE_ROOT: /tmp/jenan-engine/artifacts
-      JENAN_IMMUNITY_DB_PATH: /run/jenan-immunity/immunity.sqlite
+      JENAN_IMMUNITY_DB_PATH: /run/jenan-immunity/world-immunity.sqlite
       JENAN_WORLD_IMMUNITY_ENFORCE: "1"
       JENAN_INTELLIGENCE_OWNER_USER_ID: "${JENAN_INTELLIGENCE_OWNER_USER_ID}"
       JENAN_POOL_OWNER_SECRET: "${JENAN_MARKETING_POOL_OWNER_SECRET}"
       JENAN_POOL_WORLD_TOKENS_JSON: "${JENAN_MARKETING_POOL_WORLD_TOKENS_JSON}"
       JENAN_POOL_WORLD_PERMISSIONS_JSON: "${JENAN_MARKETING_POOL_WORLD_PERMISSIONS_JSON:-${JENAN_WORLD_PERMISSIONS_JSON}}"
-      JENAN_ENCRYPTION: "${JENAN_ENCRYPTION:-on}"
-      JENAN_ENCRYPTION_KEYS: "${JENAN_ENCRYPTION_KEYS}"
-      JENAN_ENCRYPTION_ACTIVE_KEY: "${JENAN_ENCRYPTION_ACTIVE_KEY}"
+      JENAN_POOL_ENCRYPTION: "${JENAN_MARKETING_POOL_ENCRYPTION:-on}"
+      JENAN_POOL_ENCRYPTION_KEYS: "${JENAN_MARKETING_POOL_ENCRYPTION_KEYS}"
+      JENAN_POOL_ENCRYPTION_ACTIVE_KEY: "${JENAN_MARKETING_POOL_ENCRYPTION_ACTIVE_KEY:-mk1}"
     volumes:
+      - jenan_marketing_pool_data:/var/lib/jenan-pool
       - jenan_immunity_ro:/run/jenan-immunity:ro
     networks:
       - engines_marketing_net
@@ -138,13 +140,13 @@ services:
     environment:
       NODE_ENV: production
       JENAN_ENGINE_POOL: business-analysis
-      JENAN_ENGINES_BIND_HOST: "127.0.0.1"
+      JENAN_ENGINES_BIND_HOST: "0.0.0.0"
       JENAN_ENGINES_PORT: "4324"
       JENAN_ENGINES_MAX_CONCURRENCY: "12"
       JENAN_ENGINES_JOB_TIMEOUT_MS: "30000"
       JENAN_ENGINES_DB_PATH: /tmp/jenan-engine/business-analysis.sqlite
       JENAN_ENGINES_STORAGE_ROOT: /tmp/jenan-engine/artifacts
-      JENAN_IMMUNITY_DB_PATH: /run/jenan-immunity/immunity.sqlite
+      JENAN_IMMUNITY_DB_PATH: /run/jenan-immunity/world-immunity.sqlite
       JENAN_WORLD_IMMUNITY_ENFORCE: "1"
       JENAN_INTELLIGENCE_OWNER_USER_ID: "${JENAN_INTELLIGENCE_OWNER_USER_ID}"
       JENAN_POOL_OWNER_SECRET: "${JENAN_BUSINESS_ANALYSIS_POOL_OWNER_SECRET}"
@@ -174,13 +176,13 @@ services:
     environment:
       NODE_ENV: production
       JENAN_ENGINE_POOL: spatial-maps
-      JENAN_ENGINES_BIND_HOST: "127.0.0.1"
+      JENAN_ENGINES_BIND_HOST: "0.0.0.0"
       JENAN_ENGINES_PORT: "4325"
       JENAN_ENGINES_MAX_CONCURRENCY: "10"
       JENAN_ENGINES_JOB_TIMEOUT_MS: "30000"
       JENAN_ENGINES_DB_PATH: /tmp/jenan-engine/spatial-maps.sqlite
       JENAN_ENGINES_STORAGE_ROOT: /tmp/jenan-engine/artifacts
-      JENAN_IMMUNITY_DB_PATH: /run/jenan-immunity/immunity.sqlite
+      JENAN_IMMUNITY_DB_PATH: /run/jenan-immunity/world-immunity.sqlite
       JENAN_WORLD_IMMUNITY_ENFORCE: "1"
       JENAN_INTELLIGENCE_OWNER_USER_ID: "${JENAN_INTELLIGENCE_OWNER_USER_ID}"
       JENAN_POOL_OWNER_SECRET: "${JENAN_SPATIAL_MAPS_POOL_OWNER_SECRET}"
@@ -194,6 +196,8 @@ services:
 volumes:
   jenan_immunity_ro:
     external: true
+  jenan_design_pool_data:
+  jenan_marketing_pool_data:
 
 networks:
   engines_software_net:

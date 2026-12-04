@@ -100,29 +100,56 @@ export function hashOwnerPassword(plainPassword) {
   }
 }
 
+function parseAnyOwnerScryptHash(storedHash) {
+  if (typeof storedHash !== 'string') return null;
+  const parts = storedHash.trim().split('$');
+  let N;
+  let r;
+  let p;
+  let saltB64;
+  let keyB64;
+  if (parts.length === 6 && parts[0] === OWNER_PASSWORD_ALGORITHM) {
+    N = Number(parts[1]);
+    r = Number(parts[2]);
+    p = Number(parts[3]);
+    saltB64 = parts[4];
+    keyB64 = parts[5];
+  } else if (parts.length === 4 && parts[0] === OWNER_PASSWORD_ALGORITHM) {
+    const match = /^N=(\d+),r=(\d+),p=(\d+)$/.exec(parts[1]);
+    if (!match) return null;
+    N = Number(match[1]);
+    r = Number(match[2]);
+    p = Number(match[3]);
+    saltB64 = parts[2];
+    keyB64 = parts[3];
+  } else {
+    return null;
+  }
+  if (!Number.isSafeInteger(N) || N < 16384 || N > 131072 || !Number.isSafeInteger(r) || r < 4 || r > 32 || !Number.isSafeInteger(p) || p < 1 || p > 8) {
+    return null;
+  }
+  const salt = Buffer.from(saltB64, 'base64');
+  const expected = Buffer.from(keyB64, 'base64');
+  if (salt.length !== SALT_BYTES || expected.length !== SCRYPT_KEYLEN) {
+    salt.fill(0);
+    expected.fill(0);
+    return null;
+  }
+  return { N, r, p, salt, expected };
+}
+
 /**
  * Constant-time verification of a candidate password against a stored
- * `jenan-scrypt-v1` hash. Wipes all sensitive buffers immediately.
+ * `jenan-scrypt-v1` hash (supports both canonical 4-part and legacy 6-part formats).
+ * Wipes all sensitive buffers immediately.
  */
 export function verifyOwnerPasswordHash(storedHash, candidatePassword) {
   if (typeof storedHash !== 'string' || typeof candidatePassword !== 'string' || !candidatePassword.length || candidatePassword.length > 256) {
     return false;
   }
-  const parts = storedHash.split('$');
-  if (parts.length !== 6 || parts[0] !== OWNER_PASSWORD_ALGORITHM) return false;
-  const N = Number(parts[1]);
-  const r = Number(parts[2]);
-  const p = Number(parts[3]);
-  if (!Number.isSafeInteger(N) || N < 16384 || N > 131072 || !Number.isSafeInteger(r) || r < 4 || r > 32 || !Number.isSafeInteger(p) || p < 1 || p > 8) {
-    return false;
-  }
-  const salt = Buffer.from(parts[4], 'base64');
-  const expected = Buffer.from(parts[5], 'base64');
-  if (salt.length !== SALT_BYTES || expected.length !== SCRYPT_KEYLEN) {
-    salt.fill(0);
-    expected.fill(0);
-    return false;
-  }
+  const parsed = parseAnyOwnerScryptHash(storedHash);
+  if (!parsed) return false;
+  const { N, r, p, salt, expected } = parsed;
   const candidateBuf = Buffer.from(candidatePassword, 'utf8');
   let derived = null;
   try {
@@ -144,18 +171,11 @@ export function verifyOwnerPasswordHash(storedHash, candidatePassword) {
 }
 
 export function isValidOwnerPasswordHash(value) {
-  if (typeof value !== 'string') return false;
-  const parts = value.trim().split('$');
-  if (parts.length !== 6 || parts[0] !== OWNER_PASSWORD_ALGORITHM) return false;
-  const N = Number(parts[1]);
-  const r = Number(parts[2]);
-  const p = Number(parts[3]);
-  if (!Number.isSafeInteger(N) || N < 16384 || !Number.isSafeInteger(r) || r < 4 || !Number.isSafeInteger(p) || p < 1) {
-    return false;
-  }
-  const salt = Buffer.from(parts[4], 'base64');
-  const key = Buffer.from(parts[5], 'base64');
-  return salt.length === SALT_BYTES && key.length === SCRYPT_KEYLEN;
+  const parsed = parseAnyOwnerScryptHash(value);
+  if (!parsed) return false;
+  parsed.salt.fill(0);
+  parsed.expected.fill(0);
+  return true;
 }
 
 export function ensureOwnerPasswordSchema(db) {

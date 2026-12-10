@@ -1078,7 +1078,11 @@ export function getPilotTrioOverview(db, { env = process.env } = {}) {
   return {
     approvedProvider: budget.approvedProvider,
     selectionRationaleAr:
-      'تم اختيار Google Gemini (Flash-Lite / Flash) كأقل مزود تكلفة معتمد مع سقف إنفاق يومي صارم وإيقاف طارئ فوري.',
+      budget.approvedProvider === 'sovereign_deterministic'
+        ? 'المحرك السيادي المدمج (jenan-deterministic-v1) مفعّل بتكلفة صفرية ($0)، بدون مفاتيح API خارجية وبدون اتصال خارجي، مع جاهزية كاملة للتشغيل عبر جميع العوالم.'
+        : budget.approvedProvider === 'sovereign_local'
+          ? 'المحرك السيادي المحلي (Ollama / vLLM — Qwen 2.5) مفعّل على خادمك الخاص بتكلفة صفرية ($0 لكل توكن) وبخصوصية بيانات 100%.'
+          : 'تم اختيار Google Gemini (Flash-Lite / Flash) كأقل مزود تكلفة معتمد مع سقف إنفاق يومي صارم وإيقاف طارئ فوري.',
     providerConfigured: isProviderConfigured(budget.approvedProvider, env),
     pricingComparison: PROVIDER_PRICING_CATALOG.map((p) => ({
       provider: p.provider,
@@ -1186,12 +1190,23 @@ export async function executePilotRobotMission(db, input, actor, { fetchImpl, en
     estimatedInputTokens,
     estimatedOutputTokens: desiredMaxOutput,
   });
-  const selectedProvider =
-    routingPreview.state === 'ELIGIBLE_FOR_MANUAL_APPROVAL'
+  const sovereignZeroApiOverride =
+    budget.approvedProvider === 'sovereign_deterministic'
+      ? { provider: 'sovereign_deterministic', modelKey: 'jenan-deterministic-v1' }
+      : budget.approvedProvider === 'sovereign_local'
+        ? {
+            provider: 'sovereign_local',
+            modelKey: String(env.JENAN_LOCAL_LLM_MODEL || '').trim() || 'qwen2.5:7b-instruct',
+          }
+        : null;
+  const selectedProvider = sovereignZeroApiOverride
+    ? sovereignZeroApiOverride.provider
+    : routingPreview.state === 'ELIGIBLE_FOR_MANUAL_APPROVAL'
       ? routingPreview.provider
       : robot.preferred_provider;
-  const selectedModelKey =
-    routingPreview.state === 'ELIGIBLE_FOR_MANUAL_APPROVAL'
+  const selectedModelKey = sovereignZeroApiOverride
+    ? sovereignZeroApiOverride.modelKey
+    : routingPreview.state === 'ELIGIBLE_FOR_MANUAL_APPROVAL'
       ? routingPreview.modelKey
       : robot.preferred_model_key;
   const estimatedCostMicroUsd = calculateCostMicroUsd(

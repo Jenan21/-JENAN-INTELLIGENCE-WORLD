@@ -2,9 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openStore } from '../src/core.mjs';
 import {
+  authorizePilotLaunch,
   calculateCostMicroUsd,
   ensurePilotCostGuardSchema,
+  EXPLICIT_LAUNCH_PHRASES,
   getPilotBudgetStatus,
+  recordIntelligenceCenterEntry,
   updatePilotBudgetControls,
 } from '../src/models/cost-guard.mjs';
 import {
@@ -12,6 +15,13 @@ import {
   isProviderConfigured,
   ProviderAdapterError,
 } from '../src/models/provider-adapter.mjs';
+import { initializePrivateFactoryStore } from '../src/factory/index.mjs';
+import {
+  executePilotRobotMission,
+  getPilotTrioOverview,
+  provisionPilotTrio,
+  setPilotRobotStatus,
+} from '../src/factory/pilot-trio.mjs';
 
 const OWNER = { id: 'owner:jenan-sovereign-test', role: 'SUPER_ADMIN' };
 
@@ -163,6 +173,61 @@ test('cost-guard migrates legacy SQLite schema seamlessly and allows switching a
     );
     assert.equal(localSnap.approvedProvider, 'sovereign_local');
     assert.equal(getPilotBudgetStatus(db).approvedProvider, 'sovereign_local');
+  } finally {
+    db.close();
+  }
+});
+
+test('Pilot Trio provisions, qualifies in Academy, authorizes launch, and executes LIVE_MODEL end-to-end with sovereign_deterministic ($0, 0 keys, 0 network)', async () => {
+  const db = openStore(':memory:');
+  try {
+    initializePrivateFactoryStore(db);
+    provisionPilotTrio(db, { validityDays: 90 }, { owner: OWNER });
+
+    // Owner switches approvedProvider to $0 sovereign_deterministic, enters center, and authorizes launch
+    updatePilotBudgetControls(db, { approvedProvider: 'sovereign_deterministic' }, OWNER);
+    recordIntelligenceCenterEntry(db, OWNER);
+    authorizePilotLaunch(
+      db,
+      {
+        explicitLaunchOrder: true,
+        commandPhrase: EXPLICIT_LAUNCH_PHRASES[0],
+      },
+      OWNER,
+    );
+    updatePilotBudgetControls(db, { liveExecutionEnabled: true }, OWNER);
+    setPilotRobotStatus(db, 'commercial', 'ACTIVE_PILOT', OWNER);
+
+    const overview = getPilotTrioOverview(db, { env: {} });
+    assert.equal(overview.approvedProvider, 'sovereign_deterministic');
+    assert.equal(overview.providerConfigured, true);
+    assert.equal(overview.status, 'LAUNCHED');
+    assert.equal(overview.provisionedCount, overview.totalSlots);
+
+    const run = await executePilotRobotMission(
+      db,
+      {
+        slotKey: 'commercial',
+        title: 'فحص مبيعات المتجر وهامش الربح',
+        brief: 'نرصد انخفاضاً في هامش الربح بنسبة 12.5% في فرع الرياض حسب المرجع KB-BIZ-01.',
+        mode: 'LIVE',
+      },
+      OWNER,
+      {
+        env: {},
+        fetchImpl: () => {
+          throw new Error('Must NOT perform any external network call under sovereign_deterministic');
+        },
+      },
+    );
+
+    assert.equal(run.mode, 'LIVE_MODEL');
+    assert.equal(run.status, 'COMPLETED');
+    assert.equal(run.provider, 'sovereign_deterministic');
+    assert.equal(run.modelKey, 'jenan-deterministic-v1');
+    assert.equal(run.actualCostMicroUsd, 0);
+    assert.equal(run.output.structuredValid, true);
+    assert.ok(run.output.citations.includes('KB-BIZ-01'));
   } finally {
     db.close();
   }

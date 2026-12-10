@@ -258,6 +258,13 @@ import {
 } from './monitoring/operations-monitor.mjs';
 import {GeneticRuntimeError} from './factory/genetic-runtime.mjs';
 import {createWorldImmunity} from './security/world-immunity.mjs';
+import {
+  getSovereignSwarmsCatalog,
+  getSovereignSwarmsOverview,
+  provisionSovereignSwarms,
+  assignCustomSpecialistToSwarm,
+  executeSovereignSwarmMission,
+} from './swarms/sovereign-swarms-corps.mjs';
 import {createControlAuthority} from './security/control-authority.mjs';
 import {openImmunityStore} from './security/immunity-store.mjs';
 import {createWorldGatewayAdmission} from './security/gateway-admission.mjs';
@@ -640,6 +647,7 @@ export function createServer(options = {}) {
         const worldFulfillment = getFulfillmentPipelineSummary(db);
         const darkGenomeForge = getDarkGenomeForgeSummary(db);
         const cryptoSniperCorps = getCryptoCorpsOverview(db, { env: ownerPasswordEnv });
+        const sovereignSwarmsCorps = getSovereignSwarmsOverview(db, { env: ownerPasswordEnv });
         return send(res, 200, {
           name: 'JENAN INTELLIGENCE WORLD', version: '0.6.0-central-engines',
           architectureVersion: '2.1.0-secret-world-production-and-evolution',
@@ -664,6 +672,7 @@ export function createServer(options = {}) {
           worldFulfillment,
           darkGenomeForge,
           cryptoSniperCorps,
+          sovereignSwarmsCorps,
           centralEngines,
           sales: salesSummary,
           orchestration: orchestrationSummary,
@@ -683,6 +692,7 @@ export function createServer(options = {}) {
             { key: 'freeform_genome_composer', label: 'مُركّب الجينات والصفات الحر بلا قيود برمجية (682+ جين مخصص وتهجين أجيال)', status: 'READY' },
             { key: 'dark_genome_forge', label: 'مصنع الجينوم الظلامي الدفاعي المحكوم (26 جين + 17 سلالة نقية + 6 حزم هجينة + احتواء دستوري)', status: 'READY' },
             { key: 'crypto_sniper_corps', label: 'فيلق القنص والاستخبارات الرقمية والقيادة العليا (5 فرق + 14 استراتيجية + محاكاة ورقية)', status: cryptoSniperCorps.provisioned ? 'OPERATIONAL_PAPER_ONLY' : 'READY_TO_PROVISION' },
+            { key: 'sovereign_swarms_corps', label: 'منظومة الأسراب السيادية الداخلية والخارجية بصفر تكلفة (12 سرباً + 52 روبوتاً متخصصاً للعوالم والأقسام والجلب والتواصل)', status: sovereignSwarmsCorps.provisioned ? 'PROVISIONED_ZERO_COST' : 'READY_TO_PROVISION' },
             { key: 'robot_constitutions', label: 'محرك دستور وسياسات الروبوتات الديناميكية عند الإنتاج (مقيّد / قسم / سقف / بلا حدود / مخصص)', status: 'READY' },
             { key: 'robot_production_engine', label: 'محرك إنتاج الروبوتات والتغطية 9×4 والتوريد (شراء/إيجار)', status: 'READY' },
             { key: 'robot_evolution_rd', label: 'محرك التطوير المستمر والخبرة والترقية الجيلية (R&D)', status: 'OPERATIONAL' },
@@ -945,6 +955,7 @@ export function createServer(options = {}) {
         path.startsWith('/api/v1/fulfillment/') ||
         path.startsWith('/api/v1/trading/') ||
         path.startsWith('/api/v1/operations/') ||
+        path.startsWith('/api/v1/swarms/') ||
         path.startsWith('/api/bridge/owner/executive/') ||
         path.startsWith('/api/bridge/owner/sales/') ||
         path.startsWith('/api/bridge/owner/orchestration/') ||
@@ -956,7 +967,8 @@ export function createServer(options = {}) {
         path.startsWith('/api/bridge/owner/encryption/') ||
         path.startsWith('/api/bridge/owner/fulfillment/') ||
         path.startsWith('/api/bridge/owner/trading/') ||
-        path.startsWith('/api/bridge/owner/operations/')
+        path.startsWith('/api/bridge/owner/operations/') ||
+        path.startsWith('/api/bridge/owner/swarms/')
       ) {
         if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
         const auth = req.headers.authorization || '';
@@ -1825,6 +1837,36 @@ export function createServer(options = {}) {
           const actor = resolvePortalActor(b);
           return send(res, 200, injectBattleScenario(db, b, actor));
         }
+
+        // Sovereign Internal & External Zero-Cost Robot Swarms Corps
+        if (req.method === 'GET' && sub === '/api/v1/swarms/catalog') {
+          const wing = url.searchParams.get('wing') || null;
+          const worldFilter = url.searchParams.get('world') || null;
+          return send(res, 200, getSovereignSwarmsCatalog({ wing, world: worldFilter }));
+        }
+        if (req.method === 'GET' && sub === '/api/v1/swarms/overview') {
+          return send(res, 200, getSovereignSwarmsOverview(db, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/swarms/provision') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, provisionSovereignSwarms(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/swarms/specialists/assign') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, assignCustomSpecialistToSwarm(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/swarms/missions/execute') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          const missionRes = await executeSovereignSwarmMission(db, b, actor, {
+            env: ownerPasswordEnv,
+            fetchImpl: modelFetchImpl,
+            ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}),
+          });
+          return send(res, 201, missionRes);
+        }
         return send(res, 404, { error: 'Route unavailable' });
       }
       if (path.startsWith('/api/bridge/') || path.startsWith('/api/v1/engines/')) {
@@ -2043,6 +2085,12 @@ export function createServer(options = {}) {
           catalog: getCryptoCorpsCatalog(),
         });
       }
+      if (req.method === 'GET' && path === '/api/admin/swarms') {
+        return send(res, 200, {
+          overview: getSovereignSwarmsOverview(db, { env: ownerPasswordEnv }),
+          catalog: getSovereignSwarmsCatalog(),
+        });
+      }
       if (req.method === 'GET' && path === '/api/admin/exchange-sim/snapshot') {
         return send(res, 200, readExchangeSimSnapshotSafe(url.searchParams));
       }
@@ -2185,6 +2233,20 @@ export function createServer(options = {}) {
         }
         if (path === '/api/admin/exchange-sim/tick') {
           return send(res, 200, stepMarketTick(db, b, localOwner));
+        }
+        if (path === '/api/admin/swarms/provision') {
+          return send(res, 201, provisionSovereignSwarms(db, b, localOwner, { env: ownerPasswordEnv }));
+        }
+        if (path === '/api/admin/swarms/assign') {
+          return send(res, 201, assignCustomSpecialistToSwarm(db, b, localOwner, { env: ownerPasswordEnv }));
+        }
+        if (path === '/api/admin/swarms/mission') {
+          const missionRes = await executeSovereignSwarmMission(db, b, localOwner, {
+            env: ownerPasswordEnv,
+            fetchImpl: modelFetchImpl,
+            ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}),
+          });
+          return send(res, 201, missionRes);
         }
         if (path === '/api/admin/experiments') return send(res, 201, proposeExperiment(db, b));
       }

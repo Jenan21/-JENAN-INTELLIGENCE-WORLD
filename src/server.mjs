@@ -244,6 +244,14 @@ import {
   listAgentToolSessions,
 } from './orchestration/agent-tool-runtime.mjs';
 import {
+  dispatchSovereignSwarm,
+  ensureSwarmCommanderSchema,
+  getSwarmCommanderOverview,
+  getSwarmMissionDetail,
+  listSwarmMissions,
+  runInternalAdminSweep,
+} from './orchestration/swarm-commander.mjs';
+import {
   ensureOperationsMonitorSchema,
   getOperationsMonitorSnapshot,
   markStaleWorkersOffline,
@@ -1116,6 +1124,31 @@ export function createServer(options = {}) {
             storageRoot: engineStorageRoot ?? null,
           });
           return send(res, 200, runRes);
+        }
+        if (req.method === 'GET' && sub === '/api/v1/orchestration/swarm/overview') {
+          return send(res, 200, getSwarmCommanderOverview(db));
+        }
+        if (req.method === 'GET' && sub === '/api/v1/orchestration/swarm/missions') {
+          const swarmId = url.searchParams.get('swarmId');
+          if (swarmId) {
+            return send(res, 200, getSwarmMissionDetail(db, swarmId));
+          }
+          const limit = Number(url.searchParams.get('limit') || 25);
+          return send(res, 200, { missions: listSwarmMissions(db, { limit }) });
+        }
+        if (req.method === 'POST' && sub === '/api/v1/orchestration/swarm/dispatch') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          const swarmRes = await dispatchSovereignSwarm(db, b, actor, {
+            env: modelEnv,
+            fetchImpl: modelFetchImpl,
+          });
+          return send(res, 200, swarmRes);
+        }
+        if (req.method === 'POST' && sub === '/api/v1/orchestration/swarm/admin-sweep') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 200, runInternalAdminSweep(db, b, actor));
         }
 
         // Academy Full Taxonomy, 17 Specialist Profiles & Operations

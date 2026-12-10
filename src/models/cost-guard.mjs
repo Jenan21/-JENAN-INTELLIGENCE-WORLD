@@ -79,6 +79,52 @@ export const PROVIDER_PRICING_CATALOG = Object.freeze([
     approvedAsPrimary: false,
   }),
   Object.freeze({
+    provider: 'sovereign_deterministic',
+    modelKey: 'jenan-deterministic-v1',
+    displayName: 'محرك جنان السيادي الحتمي (0 تكلفة • بدون API خارجي • يعمل فوراً)',
+    tier: 'SOVEREIGN_ZERO_COST',
+    inputCostPerMillionMicroUsd: 0,
+    outputCostPerMillionMicroUsd: 0,
+    qualityScore: 88,
+    averageLatencyMs: 5,
+    capabilities: Object.freeze([
+      'arabic', 'english', 'json', 'commercial', 'security', 'operations',
+      'triage', 'audit', 'analysis', 'stores', 'programs', 'software', 'maps',
+    ]),
+    approvedAsPrimary: true,
+  }),
+  Object.freeze({
+    provider: 'sovereign_local',
+    modelKey: 'qwen2.5:7b-instruct',
+    displayName: 'نموذج جنان السيادي المحلي — Qwen 2.5 7B (Ollama/vLLM • 0 تكلفة)',
+    tier: 'SOVEREIGN_LOCAL_LLM',
+    inputCostPerMillionMicroUsd: 0,
+    outputCostPerMillionMicroUsd: 0,
+    qualityScore: 92,
+    averageLatencyMs: 900,
+    capabilities: Object.freeze([
+      'arabic', 'english', 'json', 'commercial', 'security', 'operations',
+      'marketing', 'creative', 'audit', 'analysis', 'stores', 'programs', 'software', 'maps',
+    ]),
+    approvedAsPrimary: true,
+  }),
+  Object.freeze({
+    provider: 'sovereign_local',
+    modelKey: 'qwen2.5:14b-instruct',
+    displayName: 'نموذج جنان السيادي المحلي — Qwen 2.5 14B (Ollama/vLLM • 0 تكلفة)',
+    tier: 'SOVEREIGN_LOCAL_LLM',
+    inputCostPerMillionMicroUsd: 0,
+    outputCostPerMillionMicroUsd: 0,
+    qualityScore: 95,
+    averageLatencyMs: 1400,
+    capabilities: Object.freeze([
+      'arabic', 'english', 'json', 'commercial', 'security', 'operations',
+      'marketing', 'advertising', 'creative', 'copywriting', 'audit', 'analysis',
+      'stores', 'programs', 'software', 'maps',
+    ]),
+    approvedAsPrimary: true,
+  }),
+  Object.freeze({
     provider: 'anthropic',
     modelKey: 'claude-haiku-4-5',
     displayName: 'Anthropic Claude Haiku 4.5 (احتياطي معطّل)',
@@ -147,7 +193,7 @@ export function ensurePilotCostGuardSchema(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS pilot_budget_config (
       id TEXT PRIMARY KEY CHECK(id = 'default'),
-      approved_provider TEXT NOT NULL CHECK(approved_provider IN ('gemini','openai','anthropic')),
+      approved_provider TEXT NOT NULL CHECK(approved_provider IN ('sovereign_deterministic','sovereign_local','gemini','openai','anthropic')),
       daily_cap_micro_usd INTEGER NOT NULL CHECK(daily_cap_micro_usd BETWEEN 10000 AND 500000000),
       per_run_cap_micro_usd INTEGER NOT NULL CHECK(per_run_cap_micro_usd BETWEEN 1000 AND 50000000),
       max_output_tokens INTEGER NOT NULL CHECK(max_output_tokens BETWEEN 128 AND 8192),
@@ -163,6 +209,39 @@ export function ensurePilotCostGuardSchema(db) {
       updated_by TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+  `);
+  const tableDef = get(
+    db,
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='pilot_budget_config'",
+  );
+  if (tableDef?.sql && !tableDef.sql.includes('sovereign_deterministic')) {
+    transact(db, () => {
+      db.exec(`
+        ALTER TABLE pilot_budget_config RENAME TO pilot_budget_config_legacy;
+        CREATE TABLE pilot_budget_config (
+          id TEXT PRIMARY KEY CHECK(id = 'default'),
+          approved_provider TEXT NOT NULL CHECK(approved_provider IN ('sovereign_deterministic','sovereign_local','gemini','openai','anthropic')),
+          daily_cap_micro_usd INTEGER NOT NULL CHECK(daily_cap_micro_usd BETWEEN 10000 AND 500000000),
+          per_run_cap_micro_usd INTEGER NOT NULL CHECK(per_run_cap_micro_usd BETWEEN 1000 AND 50000000),
+          max_output_tokens INTEGER NOT NULL CHECK(max_output_tokens BETWEEN 128 AND 8192),
+          kill_switch_engaged INTEGER NOT NULL DEFAULT 0 CHECK(kill_switch_engaged IN (0,1)),
+          kill_switch_reason TEXT,
+          live_execution_enabled INTEGER NOT NULL DEFAULT 0 CHECK(live_execution_enabled IN (0,1)),
+          intelligence_center_entered_at TEXT,
+          intelligence_center_entered_by TEXT,
+          launch_authorized INTEGER NOT NULL DEFAULT 0 CHECK(launch_authorized IN (0,1)),
+          launch_authorized_by TEXT,
+          launch_authorized_at TEXT,
+          launch_command_digest TEXT,
+          updated_by TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        INSERT INTO pilot_budget_config SELECT * FROM pilot_budget_config_legacy;
+        DROP TABLE pilot_budget_config_legacy;
+      `);
+    });
+  }
+  db.exec(`
     CREATE TABLE IF NOT EXISTS pilot_spend_ledger (
       id TEXT PRIMARY KEY,
       run_id TEXT NOT NULL UNIQUE,
@@ -322,7 +401,11 @@ export function updatePilotBudgetControls(db, input, actor) {
   return transact(db, () => {
     const current = ensureConfigRow(db, actor.id);
     const nextProvider = input.approvedProvider ?? current.approved_provider;
-    if (!['gemini', 'openai', 'anthropic'].includes(nextProvider)) {
+    if (
+      !['sovereign_deterministic', 'sovereign_local', 'gemini', 'openai', 'anthropic'].includes(
+        nextProvider,
+      )
+    ) {
       throw new DomainError('Unsupported model provider');
     }
     const nextDailyCap =

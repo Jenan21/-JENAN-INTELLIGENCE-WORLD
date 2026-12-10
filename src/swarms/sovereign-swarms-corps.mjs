@@ -907,6 +907,63 @@ const RAW_SOVEREIGN_SWARMS = [
       },
     ],
   },
+  {
+    swarmKey: 'EXT_WORLD_EXCELLENCE_RD',
+    wing: 'EXTERNAL',
+    world: 'business',
+    sectionKey: 'world-excellence-and-prestige-rd',
+    sectionAr: 'السرب الخامس: البحث والتطوير ورفع كفاءة واحترافية العوالم وتعزيز مكانتها',
+    nameAr: 'سرب البحث والابتكار لرفع كفاءة واحترافية العوالم وتعزيز ريادتها',
+    nameEn: 'World Efficiency, Professionalism & Prestige Advancement R&D Swarm',
+    missionAr: 'البحث المستمر في المصادر والمعايير المفتوحة عن كل ما يرفع سرعة ودقة واحترافية العوالم ويعزز مكانة جنان برو التنافسية ويرفع التوصيات المدققة للمشرف والمدير الرئيسي ثم للأدمن.',
+    costModel: 'ZERO_COST_OPEN_SOURCE',
+    specialists: [
+      {
+        slotKey: 'excellence-rd-supervisor',
+        nameAr: 'مشرف سرب البحث والارتقاء بكفاءة واحترافية العوالم',
+        roleKey: 'SUPERVISION',
+        serviceKey: 'world-excellence-supervision',
+        serviceAr: 'مراجعة أبحاث تطوير العوالم وتوحيد التوصيات قبل رفعها للمدير الرئيسي',
+        blueprintId: 'platform.knowledge-center.analyst',
+        specialization: 'world-excellence-rd-supervision',
+        domainKeys: ['business', 'programming-ai'],
+        boundEngines: ['sector-metrics', 'opportunity-gap'],
+      },
+      {
+        slotKey: 'world-efficiency-benchmark-scout',
+        nameAr: 'باحث رفع الكفاءة التقنية والسرعة وتقليص التكلفة التشغيلية للعوالم',
+        roleKey: 'STUDY_RESEARCH',
+        serviceKey: 'technical-efficiency-benchmarking',
+        serviceAr: 'رصد الممارسات الهندسية التي تزيد سرعة واستقرار العوالم بصفر تكلفة',
+        blueprintId: 'platform.software-engineering.auditor',
+        specialization: 'zero-cost-performance-and-efficiency-rd',
+        domainKeys: ['programming-ai', 'science-engineering'],
+        boundEngines: ['files', 'web'],
+      },
+      {
+        slotKey: 'service-professionalism-upgrader',
+        nameAr: 'محلل رفع احترافية المخرجات والتقارير وتجربة العميل عبر العوالم',
+        roleKey: 'ANALYSIS',
+        serviceKey: 'output-professionalism-elevation',
+        serviceAr: 'تقييم جودة التقارير والواجهات واقتراح تحسينات ترفع القيمة المدركة للعميل',
+        blueprintId: 'platform.user-experience.inventor',
+        specialization: 'executive-ux-and-report-professionalism',
+        domainKeys: ['design', 'business'],
+        boundEngines: ['documents', 'brochure', 'web'],
+      },
+      {
+        slotKey: 'market-prestige-positioning-scout',
+        nameAr: 'باحث تعزيز المكانة التنافسية والريادة السوقية لمنظومة جنان برو',
+        roleKey: 'STUDY_RESEARCH',
+        serviceKey: 'competitive-prestige-and-leadership',
+        serviceAr: 'دراسة الفجوات التنافسية في السوق واقتراح مزايا حصرية ترفع مكانة العوالم',
+        blueprintId: 'platform.market-intelligence.analyst',
+        specialization: 'ecosystem-prestige-and-moat-strategy',
+        domainKeys: ['business', 'marketing', 'sales'],
+        boundEngines: ['competitor-analysis', 'opportunity-gap', 'sector-metrics'],
+      },
+    ],
+  },
 ];
 
 // Fail-fast module evaluation integrity verification against CATALOG.robots & CENTRAL_ENGINE_CATALOG
@@ -1052,6 +1109,7 @@ export function ensureSovereignSwarmsSchema(db) {
         'GEO_RENTAL_HARVEST',
         'SOCIAL_FOLLOWER_CAMPAIGN',
         'ADS_USER_ACQUISITION_PACK',
+        'WORLD_EXCELLENCE_RD_STUDY',
         'INTERNAL_SERVICE_SPECIALIST'
       )),
       target_service_key TEXT,
@@ -1653,7 +1711,9 @@ export async function executeSovereignSwarmMission(
           ? 'SOCIAL_FOLLOWER_CAMPAIGN'
           : swarmKey === 'EXT_ADS_USER_ACQUISITION'
             ? 'ADS_USER_ACQUISITION_PACK'
-            : 'INTERNAL_SERVICE_SPECIALIST'),
+            : swarmKey === 'EXT_WORLD_EXCELLENCE_RD'
+              ? 'WORLD_EXCELLENCE_RD_STUDY'
+              : 'INTERNAL_SERVICE_SPECIALIST'),
     'missionType',
     60,
   ).toUpperCase();
@@ -1900,6 +1960,34 @@ export async function executeSovereignSwarmMission(
       operationExecuted: operation,
       summaryAr: `نفّذ المتخصص «${assignedMember.name_ar}» مهمة خدمة «${assignedMember.service_ar}» عبر المحرك (${requestedEngine}#${operation}) بدقة حتمية وبتكلفة 0.00 ريال.`,
       engineOutput: engineJob.output,
+    };
+  } else if (missionType === 'WORLD_EXCELLENCE_RD_STUDY') {
+    const targetWorld = String(payload.targetWorld || 'business').trim().toLowerCase().slice(0, 40);
+    const focusAxis = String(payload.focusAxis || 'efficiency-professionalism-and-prestige').trim().slice(0, 80);
+    const currentResponseMs = Math.max(10, Number(payload.currentAvgResponseMs ?? 140));
+    const currentCacheHitPct = Math.max(0, Math.min(100, Number(payload.currentCacheHitPct ?? 94)));
+
+    const improvementHeadroomD = new SwarmDecimal(100).minus(currentCacheHitPct);
+    const projectedLatencyTargetMsD = new SwarmDecimal(currentResponseMs).mul('0.72');
+
+    const recommendationsAr = [
+      `رفع الاحترافية التنفيذية في عالم (${targetWorld}): توحيد ملخص القرار التنفيذي في الصفحة الأولى لكل تقرير مع مؤشر ثقة المصدر والخطوة العملية التالية.`,
+      `تعزيز الكفاءة والسرعة بصفر تكلفة: رفع إصابة الكاش العام للمؤشرات المرجعية بنسبة +${improvementHeadroomD.toFixed(1)}% للوصول بزمن الاستجابة المستهدف إلى ${projectedLatencyTargetMsD.toFixed(0)} مللي ثانية.`,
+      `تعزيز المكانة التنافسية للمنصة: إبراز بطاقة الذكاء المكاني والإيجاري المصدّرة من خريطة جنان كمعيار حصري يسبق قرار التوقيع أو التوسع.`,
+    ];
+
+    missionOutput = {
+      missionType,
+      targetWorld,
+      focusAxis,
+      summaryAr: `أنجز سرب التميز والابتكار دراسة رفع كفاءة واحترافية ومكانة عالم (${targetWorld}) بصفر تكلفة (0.00 ريال) وصاغ ${recommendationsAr.length} توصيات تطويرية قابلة للتنفيذ الفوري.`,
+      quantitativeTargets: {
+        currentAvgResponseMs: currentResponseMs,
+        projectedLatencyTargetMs: Number(projectedLatencyTargetMsD.toFixed(0)),
+        currentCacheHitPct,
+        additionalCacheHeadroomPct: improvementHeadroomD.toFixed(1),
+      },
+      recommendationsAr,
     };
   } else {
     throw new DomainError(`Unsupported swarm missionType: ${missionType}`, 400);

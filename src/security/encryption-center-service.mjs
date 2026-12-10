@@ -189,6 +189,15 @@ export const MANAGED_ENCRYPTED_TARGETS = Object.freeze([
     fields: Object.freeze(['payload_sealed', 'result_sealed']),
   }),
   Object.freeze({
+    key: 'command_admin_inbox',
+    table: 'command_admin_inbox',
+    idColumn: 'id',
+    worldColumn: null,
+    defaultWorld: 'intelligence',
+    domain: 'command-admin-inbox',
+    fields: Object.freeze(['dossier_sealed']),
+  }),
+  Object.freeze({
     key: 'crypto_authority_keys',
     table: 'crypto_authority_keys',
     idColumn: 'id',

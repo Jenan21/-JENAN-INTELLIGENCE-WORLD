@@ -180,6 +180,15 @@ export const MANAGED_ENCRYPTED_TARGETS = Object.freeze([
     fields: Object.freeze(['details_json']),
   }),
   Object.freeze({
+    key: 'sovereign_swarm_missions',
+    table: 'sovereign_swarm_missions',
+    idColumn: 'id',
+    worldColumn: null,
+    defaultWorld: 'intelligence',
+    domain: 'sovereign-swarm-missions',
+    fields: Object.freeze(['payload_sealed', 'result_sealed']),
+  }),
+  Object.freeze({
     key: 'crypto_authority_keys',
     table: 'crypto_authority_keys',
     idColumn: 'id',

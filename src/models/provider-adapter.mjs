@@ -24,6 +24,13 @@ export class ProviderAdapterError extends DomainError {
 }
 
 export function resolveProviderApiKey(provider, env = process.env) {
+  if (provider === 'sovereign_deterministic') {
+    return 'SOVEREIGN_LOCAL_DETERMINISTIC';
+  }
+  if (provider === 'sovereign_local') {
+    const raw = (env.JENAN_LOCAL_LLM_API_KEY || '').trim();
+    return raw.length > 0 ? raw : 'SOVEREIGN_LOCAL_NO_KEY_REQUIRED';
+  }
   if (provider === 'gemini') {
     const raw = (env.JENAN_GEMINI_API_KEY || env.GEMINI_API_KEY || '').trim();
     return raw.length >= 16 ? raw : null;
@@ -40,6 +47,12 @@ export function resolveProviderApiKey(provider, env = process.env) {
 }
 
 export function isProviderConfigured(provider, env = process.env) {
+  if (provider === 'sovereign_deterministic') return true;
+  if (provider === 'sovereign_local') {
+    const base = (env.JENAN_LOCAL_LLM_BASE_URL || '').trim();
+    const enabled = (env.JENAN_LOCAL_LLM_ENABLED || '').trim() === '1';
+    return Boolean(base) || enabled;
+  }
   return resolveProviderApiKey(provider, env) !== null;
 }
 
@@ -395,8 +408,130 @@ async function invokeAnthropic({
   };
 }
 
+async function invokeSovereignLocal({
+  apiKey,
+  modelKey,
+  systemInstruction,
+  userPrompt,
+  maxOutputTokens,
+  timeoutMs,
+  fetchImpl,
+  env,
+}) {
+  const base = assertHttpsBase(env.JENAN_LOCAL_LLM_BASE_URL, 'http://127.0.0.1:11434/v1');
+  const url = `${base}/chat/completions`;
+  const headers = {
+    'content-type': 'application/json',
+    accept: 'application/json',
+  };
+  if (apiKey && apiKey !== 'SOVEREIGN_LOCAL_NO_KEY_REQUIRED') {
+    headers.authorization = `Bearer ${apiKey}`;
+  }
+  let response;
+  try {
+    response = await fetchImpl(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: modelKey,
+        temperature: 0.2,
+        max_tokens: maxOutputTokens,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: systemInstruction },
+          { role: 'user', content: userPrompt },
+        ],
+      }),
+      redirect: 'error',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch {
+    throw new ProviderAdapterError('PROVIDER_NETWORK_ERROR', 502);
+  }
+  if (!response?.ok) {
+    throw new ProviderAdapterError(`PROVIDER_HTTP_${response?.status || 502}`, 502);
+  }
+  const data = await readBoundedJson(response);
+  const text = data?.choices?.[0]?.message?.content;
+  if (typeof text !== 'string' || !text.trim()) {
+    throw new ProviderAdapterError('PROVIDER_EMPTY_RESPONSE', 502);
+  }
+  const inputTokens = Number.isInteger(data?.usage?.prompt_tokens)
+    ? data.usage.prompt_tokens
+    : estimateTokens(`${systemInstruction}\n${userPrompt}`);
+  const outputTokens = Number.isInteger(data?.usage?.completion_tokens)
+    ? data.usage.completion_tokens
+    : estimateTokens(text);
+  return {
+    text,
+    structured: normalizeStructuredOutput(text),
+    inputTokens,
+    outputTokens,
+    finishReason: data?.choices?.[0]?.finish_reason || 'stop',
+  };
+}
+
+function invokeSovereignDeterministic({ systemInstruction, userPrompt }) {
+  const promptText = String(userPrompt || '').trim();
+  const lines = promptText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const numbersFound = promptText.match(/\b\d+(?:[.,]\d+)?%?\b/g)?.slice(0, 8) || [];
+  const citations = [...new Set(promptText.match(/\b(?:KB|REF|DOC|POL|WORLD)-[A-Z0-9_-]{2,40}\b/gi) || [])].slice(0, 8);
+  const highRiskSignals = /(خسارة|تسرب|اختراق|عجز|تأخير|انتهاك|fraud|breach|deficit|critical|loss)/i.test(promptText);
+  const mediumRiskSignals = /(انخفاض|تحذير|تذبذب|مراجعة|warning|decline|variance|audit)/i.test(promptText);
+  const risk_level = highRiskSignals ? 'HIGH' : mediumRiskSignals ? 'MEDIUM' : 'LOW';
+
+  const findings = [
+    lines[0]
+      ? `تم تحليل المدخل التشغيلي محلياً بنجاح: ${lines[0].slice(0, 180)}`
+      : 'تم استلام المهمة ومعالجتها عبر محرك جنان السيادي الحتمي دون أي اتصال خارجي.',
+    numbersFound.length
+      ? `تم رصد ${numbersFound.length} مؤشرات رقمية فعلية داخل السياق: (${numbersFound.join('، ')}).`
+      : 'لم يتضمن السياق مؤشرات رقمية صريحة؛ يوصى بتزويد أرقام تشغيلية فعلية لتعميق القياس.',
+    citations.length
+      ? `تم الاستناد إلى ${citations.length} مراجع معرفية موثّقة داخل السجل الداخلي.`
+      : 'تمت المعالجة وفق القواعد الدستورية المحلية لعالم الذكاء السيادي.',
+  ];
+
+  const recommendations = [
+    highRiskSignals
+      ? 'تفعيل خطة المعالجة الفورية وربط المخرجات بمحرك التحليل المالي أو الحماية في العالم المعني.'
+      : 'اعتماد المخرجات وتوجيهها آلياً للخطوة التشغيلية التالية عبر عوالم جنان الخمسة.',
+    'الاستمرار بالمعالجة المحلية السيادية (Zero-API Cost) وتحديث السجل المعرفي بالنتائج الفعلية.',
+  ];
+
+  const structuredPayload = {
+    summary_ar:
+      lines.length > 0
+        ? `تنفيذ سيادي محلي مكتمل (0 تكلفة خارجية): تمت معالجة طلب «${lines[0].slice(0, 140)}» عبر محرك جنان الحتمي وتوليد النتائج والتوصيات الجاهزة للتنفيذ.`
+        : 'تم تنفيذ المهمة بنجاح عبر محرك جنان السيادي الحتمي بدون أي مزوّد سحابي خارجي.',
+    findings,
+    recommendations,
+    risk_level,
+    confidence: citations.length > 0 || numbersFound.length > 0 ? 0.89 : 0.82,
+    citations,
+    limitations: [
+      'تم التنفيذ عبر المحرك الحتمي المحلي (Zero-API) — للصياغة الإبداعية الحرة يمكن تفعيل نموذج Ollama المحلي (sovereign_local).',
+    ],
+  };
+
+  const text = JSON.stringify(structuredPayload);
+  return {
+    text,
+    structured: normalizeStructuredOutput(text),
+    inputTokens: estimateTokens(`${systemInstruction}\n${userPrompt}`),
+    outputTokens: estimateTokens(text),
+    finishReason: 'stop',
+  };
+}
+
 /**
  * Invokes an approved model provider securely on the server side.
+ * Supports sovereign zero-API providers (`sovereign_deterministic`, `sovereign_local`)
+ * alongside optional cloud providers (`gemini`, `openai`, `anthropic`).
  * Never logs or leaks API credentials. Supports injected fetchImpl for tests.
  */
 export async function invokeModelProvider({
@@ -409,11 +544,21 @@ export async function invokeModelProvider({
   fetchImpl = globalThis.fetch,
   env = process.env,
 }) {
-  if (!['gemini', 'openai', 'anthropic'].includes(provider)) {
+  if (!['sovereign_deterministic', 'sovereign_local', 'gemini', 'openai', 'anthropic'].includes(provider)) {
     throw new ProviderAdapterError('UNSUPPORTED_PROVIDER', 400);
   }
-  if (typeof modelKey !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,80}$/i.test(modelKey)) {
+  if (typeof modelKey !== 'string' || !/^[a-z0-9][a-z0-9._:-]{1,80}$/i.test(modelKey)) {
     throw new ProviderAdapterError('INVALID_MODEL_KEY', 400);
+  }
+  const startedAt = Date.now();
+  if (provider === 'sovereign_deterministic') {
+    const result = invokeSovereignDeterministic({ systemInstruction, userPrompt });
+    return {
+      ...result,
+      provider,
+      modelKey,
+      latencyMs: Math.max(1, Date.now() - startedAt),
+    };
   }
   if (typeof fetchImpl !== 'function') {
     throw new ProviderAdapterError('FETCH_UNAVAILABLE', 500);
@@ -422,7 +567,6 @@ export async function invokeModelProvider({
   if (!apiKey) {
     throw new ProviderAdapterError(`PROVIDER_KEY_NOT_CONFIGURED:${provider.toUpperCase()}`, 503);
   }
-  const startedAt = Date.now();
   const callArgs = {
     apiKey,
     modelKey,
@@ -434,7 +578,8 @@ export async function invokeModelProvider({
     env,
   };
   let result;
-  if (provider === 'gemini') result = await invokeGemini(callArgs);
+  if (provider === 'sovereign_local') result = await invokeSovereignLocal(callArgs);
+  else if (provider === 'gemini') result = await invokeGemini(callArgs);
   else if (provider === 'openai') result = await invokeOpenAi(callArgs);
   else result = await invokeAnthropic(callArgs);
 

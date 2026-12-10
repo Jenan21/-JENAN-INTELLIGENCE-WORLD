@@ -26,21 +26,21 @@ const OWNER = { id: 'owner-swarms-01', role: 'SUPER_ADMIN' };
 const VIEWER = { id: 'viewer-01', role: 'VIEWER' };
 const secret = () => randomBytes(32).toString('hex');
 
-test('1. Sovereign Swarms Catalog verifies 12 Swarms (8 Internal World/Section/Service + 4 External), 52 Specialists, 12 Roles, and 0.00 SAR cost', () => {
+test('1. Sovereign Swarms Catalog verifies 13 Swarms (8 Internal World/Section/Service + 5 External), 56 Specialists, 12 Roles, and 0.00 SAR cost', () => {
   const catalog = getSovereignSwarmsCatalog();
-  assert.equal(catalog.totalSwarms, 12);
+  assert.equal(catalog.totalSwarms, 13);
   assert.equal(catalog.internalSwarmsCount, 8);
-  assert.equal(catalog.externalSwarmsCount, 4);
-  assert.equal(catalog.totalSpecialists, 52);
+  assert.equal(catalog.externalSwarmsCount, 5);
+  assert.equal(catalog.totalSpecialists, 56);
   assert.equal(catalog.internalSpecialistsCount, 38);
-  assert.equal(catalog.externalSpecialistsCount, 14);
+  assert.equal(catalog.externalSpecialistsCount, 18);
   assert.equal(catalog.productionCostSar, '0.00');
   assert.equal(catalog.runtimeCostPerMissionSar, '0.00');
   assert.equal(catalog.executionMode, 'LOCAL_DETERMINISTIC_PLAN');
   assert.equal(catalog.supportedSocialPlatforms.length, 8);
   assert.equal(Object.keys(SWARM_FUNCTIONAL_ROLES).length, 12);
   assert.equal(ZERO_COST_SWARM_GENES.length, 5);
-  assert.equal(SOVEREIGN_SWARMS_CATALOG.length, 12);
+  assert.equal(SOVEREIGN_SWARMS_CATALOG.length, 13);
 
   // Verify every requested functional role is represented across the swarms
   const usedRoles = new Set(
@@ -79,14 +79,14 @@ test('2. Schema invariant: initializePrivateFactoryStore creates ZERO automatic 
   }
 });
 
-test('3. Zero-Cost Provisioning manufactures all 52 specialist robots in REVIEW with 0.00 SAR Constitution, Academy enrollment, and full idempotency', () => {
+test('3. Zero-Cost Provisioning manufactures all 56 specialist robots in REVIEW with 0.00 SAR Constitution, Academy enrollment, and full idempotency', () => {
   const db = openStore();
   try {
     assert.throws(() => provisionSovereignSwarms(db, {}, VIEWER), /Authorized sovereign swarm actor required/);
 
     const first = provisionSovereignSwarms(db, {}, OWNER);
-    assert.equal(first.newlyProvisionedSwarms, 12);
-    assert.equal(first.newlyManufacturedRobots, 52);
+    assert.equal(first.newlyProvisionedSwarms, 13);
+    assert.equal(first.newlyManufacturedRobots, 56);
     assert.equal(first.reusedRobots, 0);
     assert.equal(first.productionCostSar, '0.00');
     assert.equal(first.activationState, 'PROVISIONED_ZERO_COST_AWAITING_OWNER_LAUNCH');
@@ -96,7 +96,7 @@ test('3. Zero-Cost Provisioning manufactures all 52 specialist robots in REVIEW 
     const second = provisionSovereignSwarms(db, {}, OWNER);
     assert.equal(second.newlyProvisionedSwarms, 0);
     assert.equal(second.newlyManufacturedRobots, 0);
-    assert.equal(second.reusedRobots, 52);
+    assert.equal(second.reusedRobots, 56);
 
     // Dynamic custom specialist assignment for a new sub-service at 0.00 SAR
     const added = assignCustomSpecialistToSwarm(

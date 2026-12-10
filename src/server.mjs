@@ -265,6 +265,15 @@ import {
   assignCustomSpecialistToSwarm,
   executeSovereignSwarmMission,
 } from './swarms/sovereign-swarms-corps.mjs';
+import {
+  getCommandHierarchyCatalog,
+  getCommandHierarchyOverview,
+  listAdminExecutiveInbox,
+  provisionCommandHierarchy,
+  expandChiefDirectorCouncil,
+  runHierarchicalMissionToAdmin,
+  decideAdminRecommendation,
+} from './swarms/robot-command-hierarchy.mjs';
 import {createControlAuthority} from './security/control-authority.mjs';
 import {openImmunityStore} from './security/immunity-store.mjs';
 import {createWorldGatewayAdmission} from './security/gateway-admission.mjs';
@@ -648,6 +657,7 @@ export function createServer(options = {}) {
         const darkGenomeForge = getDarkGenomeForgeSummary(db);
         const cryptoSniperCorps = getCryptoCorpsOverview(db, { env: ownerPasswordEnv });
         const sovereignSwarmsCorps = getSovereignSwarmsOverview(db, { env: ownerPasswordEnv });
+        const commandHierarchy = getCommandHierarchyOverview(db, { env: ownerPasswordEnv });
         return send(res, 200, {
           name: 'JENAN INTELLIGENCE WORLD', version: '0.6.0-central-engines',
           architectureVersion: '2.1.0-secret-world-production-and-evolution',
@@ -673,6 +683,7 @@ export function createServer(options = {}) {
           darkGenomeForge,
           cryptoSniperCorps,
           sovereignSwarmsCorps,
+          commandHierarchy,
           centralEngines,
           sales: salesSummary,
           orchestration: orchestrationSummary,
@@ -692,7 +703,8 @@ export function createServer(options = {}) {
             { key: 'freeform_genome_composer', label: 'مُركّب الجينات والصفات الحر بلا قيود برمجية (682+ جين مخصص وتهجين أجيال)', status: 'READY' },
             { key: 'dark_genome_forge', label: 'مصنع الجينوم الظلامي الدفاعي المحكوم (26 جين + 17 سلالة نقية + 6 حزم هجينة + احتواء دستوري)', status: 'READY' },
             { key: 'crypto_sniper_corps', label: 'فيلق القنص والاستخبارات الرقمية والقيادة العليا (5 فرق + 14 استراتيجية + محاكاة ورقية)', status: cryptoSniperCorps.provisioned ? 'OPERATIONAL_PAPER_ONLY' : 'READY_TO_PROVISION' },
-            { key: 'sovereign_swarms_corps', label: 'منظومة الأسراب السيادية الداخلية والخارجية بصفر تكلفة (12 سرباً + 52 روبوتاً متخصصاً للعوالم والأقسام والجلب والتواصل)', status: sovereignSwarmsCorps.provisioned ? 'PROVISIONED_ZERO_COST' : 'READY_TO_PROVISION' },
+            { key: 'sovereign_swarms_corps', label: 'منظومة الأسراب السيادية الداخلية والخارجية بصفر تكلفة (13 سرباً + 56 روبوتاً متخصصاً للعوالم والأقسام والجلب والتواصل والارتقاء)', status: sovereignSwarmsCorps.provisioned ? 'PROVISIONED_ZERO_COST' : 'READY_TO_PROVISION' },
+            { key: 'robot_command_hierarchy', label: 'مجلس المدراء الرئيسيين الكبار والإشراف الهرمي (8 مدراء نخبة ← 13 مشرفاً ← 56 روبوتاً ← صندوق قرار الأدمن)', status: commandHierarchy.provisioned ? 'PROVISIONED_ZERO_COST' : 'READY_TO_PROVISION' },
             { key: 'robot_constitutions', label: 'محرك دستور وسياسات الروبوتات الديناميكية عند الإنتاج (مقيّد / قسم / سقف / بلا حدود / مخصص)', status: 'READY' },
             { key: 'robot_production_engine', label: 'محرك إنتاج الروبوتات والتغطية 9×4 والتوريد (شراء/إيجار)', status: 'READY' },
             { key: 'robot_evolution_rd', label: 'محرك التطوير المستمر والخبرة والترقية الجيلية (R&D)', status: 'OPERATIONAL' },
@@ -956,6 +968,7 @@ export function createServer(options = {}) {
         path.startsWith('/api/v1/trading/') ||
         path.startsWith('/api/v1/operations/') ||
         path.startsWith('/api/v1/swarms/') ||
+        path.startsWith('/api/v1/hierarchy/') ||
         path.startsWith('/api/bridge/owner/executive/') ||
         path.startsWith('/api/bridge/owner/sales/') ||
         path.startsWith('/api/bridge/owner/orchestration/') ||
@@ -968,7 +981,8 @@ export function createServer(options = {}) {
         path.startsWith('/api/bridge/owner/fulfillment/') ||
         path.startsWith('/api/bridge/owner/trading/') ||
         path.startsWith('/api/bridge/owner/operations/') ||
-        path.startsWith('/api/bridge/owner/swarms/')
+        path.startsWith('/api/bridge/owner/swarms/') ||
+        path.startsWith('/api/bridge/owner/hierarchy/')
       ) {
         if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
         const auth = req.headers.authorization || '';
@@ -1867,6 +1881,44 @@ export function createServer(options = {}) {
           });
           return send(res, 201, missionRes);
         }
+
+        // 4-Tier Robot Administration & Chain-of-Command (Robots -> Supervisors -> 8 Chief Directors -> Admin Inbox)
+        if (req.method === 'GET' && sub === '/api/v1/hierarchy/catalog') {
+          return send(res, 200, getCommandHierarchyCatalog());
+        }
+        if (req.method === 'GET' && sub === '/api/v1/hierarchy/overview') {
+          return send(res, 200, getCommandHierarchyOverview(db, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'GET' && sub === '/api/v1/hierarchy/inbox') {
+          const stage = url.searchParams.get('stage') || null;
+          const limit = Number(url.searchParams.get('limit') || 30);
+          return send(res, 200, { items: listAdminExecutiveInbox(db, { stage, limit, env: ownerPasswordEnv }) });
+        }
+        if (req.method === 'POST' && sub === '/api/v1/hierarchy/provision') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, provisionCommandHierarchy(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/hierarchy/directors/expand') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, expandChiefDirectorCouncil(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/hierarchy/missions/escalate') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          const escalated = await runHierarchicalMissionToAdmin(db, b, actor, {
+            env: ownerPasswordEnv,
+            fetchImpl: modelFetchImpl,
+            ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}),
+          });
+          return send(res, 201, escalated);
+        }
+        if (req.method === 'POST' && sub === '/api/v1/hierarchy/inbox/decide') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 200, decideAdminRecommendation(db, b, actor, { env: ownerPasswordEnv }));
+        }
         return send(res, 404, { error: 'Route unavailable' });
       }
       if (path.startsWith('/api/bridge/') || path.startsWith('/api/v1/engines/')) {
@@ -2091,6 +2143,12 @@ export function createServer(options = {}) {
           catalog: getSovereignSwarmsCatalog(),
         });
       }
+      if (req.method === 'GET' && path === '/api/admin/hierarchy') {
+        return send(res, 200, {
+          overview: getCommandHierarchyOverview(db, { env: ownerPasswordEnv }),
+          catalog: getCommandHierarchyCatalog(),
+        });
+      }
       if (req.method === 'GET' && path === '/api/admin/exchange-sim/snapshot') {
         return send(res, 200, readExchangeSimSnapshotSafe(url.searchParams));
       }
@@ -2247,6 +2305,23 @@ export function createServer(options = {}) {
             ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}),
           });
           return send(res, 201, missionRes);
+        }
+        if (path === '/api/admin/hierarchy/provision') {
+          return send(res, 201, provisionCommandHierarchy(db, b, localOwner, { env: ownerPasswordEnv }));
+        }
+        if (path === '/api/admin/hierarchy/expand') {
+          return send(res, 201, expandChiefDirectorCouncil(db, b, localOwner, { env: ownerPasswordEnv }));
+        }
+        if (path === '/api/admin/hierarchy/escalate') {
+          const escalated = await runHierarchicalMissionToAdmin(db, b, localOwner, {
+            env: ownerPasswordEnv,
+            fetchImpl: modelFetchImpl,
+            ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}),
+          });
+          return send(res, 201, escalated);
+        }
+        if (path === '/api/admin/hierarchy/decide') {
+          return send(res, 200, decideAdminRecommendation(db, b, localOwner, { env: ownerPasswordEnv }));
         }
         if (path === '/api/admin/experiments') return send(res, 201, proposeExperiment(db, b));
       }

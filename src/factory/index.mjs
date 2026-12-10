@@ -46,6 +46,7 @@ import { ensureDarkGenomeForgeSchema, getDarkGenomeForgeSummary } from './dark-g
 import { ensureCryptoSniperCorpsSchema } from '../trading/crypto-sniper-corps.mjs';
 import { ensureExchangeSimSchema } from '../exchange-sim/matching-engine.mjs';
 import { ensureSovereignSwarmsSchema } from '../swarms/sovereign-swarms-corps.mjs';
+import { ensureRobotCommandHierarchySchema } from '../swarms/robot-command-hierarchy.mjs';
 
 export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensureAcademySchema(db);
@@ -71,6 +72,7 @@ export function initializePrivateFactoryStore(db,{securityDb=db}={}) {
   ensureCryptoSniperCorpsSchema(db);
   ensureExchangeSimSchema(db);
   ensureSovereignSwarmsSchema(db);
+  ensureRobotCommandHierarchySchema(db);
   ensureModelRoutingSchema(db);
   ensureWorkforceTrainingSchema(db);
   ensureWorkforceDemandSchema(db);
@@ -194,6 +196,9 @@ export function privateFactorySnapshot(db,{securityDb=db}={}) {
     sovereignSwarms: count('sovereign_swarms'),
     sovereignSwarmMembers: count('sovereign_swarm_members'),
     sovereignSwarmMissions: count('sovereign_swarm_missions'),
+    commandChiefDirectors: count('command_chief_directors'),
+    commandSupervisorAssignments: count('command_supervisor_assignments'),
+    commandAdminInbox: count('command_admin_inbox'),
     executableRobotsProducedByThisFactory: db.prepare("SELECT COUNT(*) AS n FROM pilot_trio_robots WHERE state IN ('CERTIFIED_READY','ACTIVE_PILOT')").get().n,
     automaticTasksStarted: 0,
     externalModelCalls: db.prepare("SELECT COUNT(*) AS n FROM pilot_trio_runs WHERE mode='LIVE_MODEL' AND status='COMPLETED'").get().n,

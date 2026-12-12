@@ -1,0 +1,34 @@
+# ==============================================================================
+# JENAN PRO — Cloudflare Tunnel Free Routing Template (All Worlds @ 0.00 SAR)
+# Copy to `deploy/cloudflare/cloudflared-all-worlds.yml` (gitignored!)
+# and replace `<CLOUDFLARE_TUNNEL_UUID>` with your Tunnel UUID.
+# Zero inbound host ports required — routes strictly to 127.0.0.1 loopback services.
+# ==============================================================================
+tunnel: <CLOUDFLARE_TUNNEL_UUID>
+credentials-file: /etc/cloudflared/credentials.json
+
+ingress:
+  # Portal & Business Solutions World
+  - hostname: jenanpro.sa
+    service: http://127.0.0.1:3001
+  - hostname: www.jenanpro.sa
+    service: http://127.0.0.1:3001
+  - hostname: biz.jenanpro.sa
+    service: http://127.0.0.1:3001
+
+  # Standalone Software World
+  - hostname: tools.jenanpro.sa
+    service: http://127.0.0.1:3002
+
+  # Standalone Map World (+ canonical alias)
+  - hostname: map.jenanpro.sa
+    service: http://127.0.0.1:3003
+  - hostname: maps.jenanpro.sa
+    service: http://127.0.0.1:3003
+
+  # Private Intelligence Core (MUST be protected with Cloudflare Access Zero-Trust!)
+  - hostname: intel-bridge.jenanpro.sa
+    service: http://127.0.0.1:4317
+
+  # Fail-Closed Catch-All
+  - service: http_status:404

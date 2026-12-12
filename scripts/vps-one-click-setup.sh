@@ -52,7 +52,7 @@ fi
 
 echo "=== [5/5] Verifying Loopback Health (127.0.0.1:4317) ==="
 for i in $(seq 1 20); do
-  if curl -fsS http://127.0.0.1:4317/health >/dev/null 2>&1; then
+  if curl -fsS http://127.0.0.1:4317/healthz >/dev/null 2>&1; then
     echo "READY: JENAN Intelligence World & 24/7 Sentinel are LIVE on 127.0.0.1:4317"
     exit 0
   fi

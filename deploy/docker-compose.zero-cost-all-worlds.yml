@@ -1,0 +1,285 @@
+# ==============================================================================
+# JENAN PRO — Unified 0.00 SAR Sovereign All-Worlds Production Stack
+# ==============================================================================
+# Designed for Oracle Cloud Always Free (4 OCPU / 24 GB RAM / 200 GB — Jeddah or Dubai)
+# or ANY Linux VPS / private Mini PC — eliminating monthly Vercel & managed DB bills!
+#
+# Architecture & Zero-Trust Guarantees:
+#   1. ZERO open public inbound ports: every service binds strictly to `127.0.0.1`
+#      (network_mode: host for Node services + 127.0.0.1-only port publish for DB/Redis);
+#      public HTTPS ingress runs exclusively through Cloudflare Tunnel Free (`cloudflared`).
+#   2. Strict Database Isolation: 4 separate PostgreSQL databases & 4 separate users
+#      (`jenan_identity`, `jenan_business`, `jenan_software`, `jenan_map` + PostGIS).
+#   3. Strict Secret & Cookie Isolation: every world receives its own distinct
+#      `AUTH_SECRET`, its own distinct AES-256-GCM KeyRing, and Host-Only cookies.
+#      Secrets live outside git repos at `/etc/jenan/zero-cost-all-worlds.env` (0600).
+#   4. 24/7 Autonomous Robots: `sovereign-core` runs with `JENAN_SENTINEL_24X7_ENABLED=1`,
+#      `JENAN_REQUIRE_HTTPS=1`, `JENAN_BIND_HOST=127.0.0.1`, and full World Immunity.
+#
+# Launch via one-command setup script:
+#   sudo bash scripts/zero-cost-oracle-setup.sh
+# ==============================================================================
+services:
+  postgres-isolated:
+    image: postgis/postgis:16-3.4
+    container_name: jenan-postgres-isolated
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_USER: jenan_root
+      POSTGRES_PASSWORD: "${JENAN_PG_ROOT_PASSWORD:?Set in /etc/jenan/zero-cost-all-worlds.env}"
+      POSTGRES_DB: postgres
+      JENAN_PG_IDENTITY_PASSWORD: "${JENAN_PG_IDENTITY_PASSWORD:?Required}"
+      JENAN_PG_BUSINESS_PASSWORD: "${JENAN_PG_BUSINESS_PASSWORD:?Required}"
+      JENAN_PG_SOFTWARE_PASSWORD: "${JENAN_PG_SOFTWARE_PASSWORD:?Required}"
+      JENAN_PG_MAP_PASSWORD: "${JENAN_PG_MAP_PASSWORD:?Required}"
+    volumes:
+      - jenan_pg_data:/var/lib/postgresql/data
+      - ./postgres/init-isolated-world-dbs.sh:/docker-entrypoint-initdb.d/01-init-isolated-world-dbs.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jenan_root -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis-quarantine:
+    image: redis:7-alpine
+    container_name: jenan-redis-quarantine
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    ports:
+      - "127.0.0.1:6379:6379"
+    environment:
+      REDISCLI_AUTH: "${JENAN_REDIS_PASSWORD:?Required}"
+    command:
+      - sh
+      - -c
+      - 'umask 077 && printf "requirepass %s\n" "$$REDISCLI_AUTH" > /tmp/redis.conf && exec redis-server /tmp/redis.conf --appendonly yes'
+    volumes:
+      - jenan_redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  sovereign-core:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.sovereign-core
+    container_name: jenan-sovereign-core
+    restart: unless-stopped
+    network_mode: host
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 2048m
+    tmpfs:
+      - /run/jenan-backup-stage:rw,noexec,nosuid,size=256m
+      - /tmp:rw,noexec,nosuid,size=128m
+    environment:
+      NODE_ENV: production
+      JENAN_REQUIRE_HTTPS: "1"
+      JENAN_BIND_HOST: "127.0.0.1"
+      JENAN_PORT: "4317"
+      JENAN_PRELAUNCH_LOCK: "${JENAN_PRELAUNCH_LOCK:-0}"
+      JENAN_PILOT_TRIO_ENABLED: "${JENAN_PILOT_TRIO_ENABLED:-1}"
+      JENAN_WORLD_IMMUNITY_ENFORCE: "1"
+      JENAN_SENTINEL_24X7_ENABLED: "1"
+      JENAN_SENTINEL_INTERVAL_MINUTES: "${JENAN_SENTINEL_INTERVAL_MINUTES:-60}"
+      JENAN_WORLD_HEALTH_URLS: "https://jenanpro.sa/api/health/live,https://tools.jenanpro.sa/api/health/live,https://map.jenanpro.sa/api/health/live"
+      JENAN_DB_PATH: /var/lib/jenan-factory/jenan-intelligence.sqlite
+      JENAN_IMMUNITY_DB_PATH: /var/lib/jenan-security/world-immunity.sqlite
+      JENAN_BACKUP_STAGE_DIR: /run/jenan-backup-stage
+      JENAN_OWNER_SECRET: "${JENAN_OWNER_SECRET:?Required}"
+      JENAN_REVIEWER_SECRET: "${JENAN_REVIEWER_SECRET:?Required}"
+      JENAN_PORTAL_BRIDGE_SECRET: "${JENAN_PORTAL_BRIDGE_SECRET:?Required}"
+      JENAN_INTELLIGENCE_OWNER_USER_ID: "${JENAN_INTELLIGENCE_OWNER_USER_ID:?Required}"
+      JENAN_IMMUNITY_MONITOR_ID: "${JENAN_IMMUNITY_MONITOR_ID:?Required}"
+      JENAN_IMMUNITY_REVIEWER_ID: "${JENAN_IMMUNITY_REVIEWER_ID:?Required}"
+      JENAN_IMMUNITY_OWNER_CONTROL_SECRET: "${JENAN_IMMUNITY_OWNER_CONTROL_SECRET:?Required}"
+      JENAN_IMMUNITY_MONITOR_CONTROL_SECRET: "${JENAN_IMMUNITY_MONITOR_CONTROL_SECRET:?Required}"
+      JENAN_IMMUNITY_REVIEWER_CONTROL_SECRET: "${JENAN_IMMUNITY_REVIEWER_CONTROL_SECRET:?Required}"
+      JENAN_WORLD_TOKENS_JSON: "${JENAN_WORLD_TOKENS_JSON:?Required}"
+      JENAN_WORLD_PERMISSIONS_JSON: "${JENAN_WORLD_PERMISSIONS_JSON:?Required}"
+      JENAN_ENCRYPTION: "on"
+      JENAN_ENCRYPTION_KEYS: "${JENAN_ENCRYPTION_KEYS:?Required}"
+      JENAN_ENCRYPTION_ACTIVE_KEY: "${JENAN_ENCRYPTION_ACTIVE_KEY:-k1}"
+      JENAN_AUDIT_REPOS: "intelligence_world=/opt/jenan-repos/intelligence,business_software=/opt/jenan-repos/business,map_world=/opt/jenan-repos/map"
+    volumes:
+      - jenan_factory_data:/var/lib/jenan-factory
+      - jenan_immunity_data:/var/lib/jenan-security
+      # Mount ONLY non-secret source directories (never repo roots containing local .env or tunnel credentials)
+      - ../src:/opt/jenan-repos/intelligence/src:ro
+      - ../public:/opt/jenan-repos/intelligence/public:ro
+      - ../package.json:/opt/jenan-repos/intelligence/package.json:ro
+      - ../package-lock.json:/opt/jenan-repos/intelligence/package-lock.json:ro
+      - ../../jenanbiz1-git/app:/opt/jenan-repos/business/app:ro
+      - ../../jenanbiz1-git/components:/opt/jenan-repos/business/components:ro
+      - ../../jenanbiz1-git/features:/opt/jenan-repos/business/features:ro
+      - ../../jenanbiz1-git/lib:/opt/jenan-repos/business/lib:ro
+      - ../../jenanbiz1-git/services:/opt/jenan-repos/business/services:ro
+      - ../../jenanbiz1-git/package.json:/opt/jenan-repos/business/package.json:ro
+      - ../../jenanbiz1-git/package-lock.json:/opt/jenan-repos/business/package-lock.json:ro
+      - ../../jenan-map-world/app:/opt/jenan-repos/map/app:ro
+      - ../../jenan-map-world/features:/opt/jenan-repos/map/features:ro
+      - ../../jenan-map-world/lib:/opt/jenan-repos/map/lib:ro
+      - ../../jenan-map-world/services:/opt/jenan-repos/map/services:ro
+      - ../../jenan-map-world/package.json:/opt/jenan-repos/map/package.json:ro
+      - ../../jenan-map-world/package-lock.json:/opt/jenan-repos/map/package-lock.json:ro
+
+  business-world:
+    build:
+      context: ../../jenanbiz1-git
+      dockerfile: Dockerfile
+    container_name: jenan-business-world
+    restart: unless-stopped
+    network_mode: host
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 3072m
+    depends_on:
+      postgres-isolated:
+        condition: service_healthy
+      redis-quarantine:
+        condition: service_healthy
+      sovereign-core:
+        condition: service_started
+    command: ["npx", "next", "start", "-H", "127.0.0.1", "-p", "3001"]
+    environment:
+      NODE_ENV: production
+      HOSTNAME: "127.0.0.1"
+      PORT: "3001"
+      JENAN_WORLD_ID: business
+      JENAN_WORLD_CANONICAL_ORIGIN: "https://jenanpro.sa"
+      DATABASE_URL: "postgresql://jenan_business_usr:${JENAN_PG_BUSINESS_PASSWORD}@127.0.0.1:5432/jenan_business?schema=public"
+      JENAN_IDENTITY_DATABASE_URL: "postgresql://jenan_identity_usr:${JENAN_PG_IDENTITY_PASSWORD}@127.0.0.1:5432/jenan_identity?schema=public"
+      AUTH_SECRET: "${JENAN_BUSINESS_AUTH_SECRET:?Required}"
+      ANALYSIS_ENCRYPTION_KEYS: "${JENAN_BUSINESS_ENCRYPTION_KEYS:?Required}"
+      ANALYSIS_ENCRYPTION_ACTIVE_KEY: "v1"
+      JENAN_ENFORCE_WORLD_STORAGE_ID: business
+      JENAN_USE_HOST_ONLY_COOKIES: "1"
+      JENAN_QUARANTINE_REDIS_URL: "redis://:${JENAN_REDIS_PASSWORD}@127.0.0.1:6379"
+      JENAN_INTELLIGENCE_BRIDGE_URL: "http://127.0.0.1:4317"
+      JENAN_INTELLIGENCE_BRIDGE_SECRET: "${JENAN_PORTAL_BRIDGE_SECRET:?Required}"
+      JENAN_INTELLIGENCE_OWNER_USER_ID: "${JENAN_INTELLIGENCE_OWNER_USER_ID:?Required}"
+      PLATFORM_ACCESS: "${PLATFORM_ACCESS:-open}"
+      PUBLIC_LAUNCH: "${PUBLIC_LAUNCH:-approved}"
+
+  software-world:
+    build:
+      context: ../../jenanbiz1-git
+      dockerfile: Dockerfile
+    container_name: jenan-software-world
+    restart: unless-stopped
+    network_mode: host
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 3072m
+    depends_on:
+      postgres-isolated:
+        condition: service_healthy
+      redis-quarantine:
+        condition: service_healthy
+      sovereign-core:
+        condition: service_started
+    command: ["npx", "next", "start", "-H", "127.0.0.1", "-p", "3002"]
+    environment:
+      NODE_ENV: production
+      HOSTNAME: "127.0.0.1"
+      PORT: "3002"
+      JENAN_WORLD_ID: software
+      JENAN_WORLD_CANONICAL_ORIGIN: "https://tools.jenanpro.sa"
+      JENAN_SOFTWARE_DATABASE_URL: "postgresql://jenan_software_usr:${JENAN_PG_SOFTWARE_PASSWORD}@127.0.0.1:5432/jenan_software?schema=public"
+      JENAN_IDENTITY_DATABASE_URL: "postgresql://jenan_identity_usr:${JENAN_PG_IDENTITY_PASSWORD}@127.0.0.1:5432/jenan_identity?schema=public"
+      AUTH_SECRET: "${JENAN_SOFTWARE_AUTH_SECRET:?Required}"
+      JENAN_SOFTWARE_ENCRYPTION_KEYS: "${JENAN_SOFTWARE_ENCRYPTION_KEYS:?Required}"
+      JENAN_SOFTWARE_ENCRYPTION_ACTIVE_KEY: "v1"
+      JENAN_ENFORCE_WORLD_STORAGE_ID: software
+      JENAN_USE_HOST_ONLY_COOKIES: "1"
+      JENAN_QUARANTINE_REDIS_URL: "redis://:${JENAN_REDIS_PASSWORD}@127.0.0.1:6379"
+      JENAN_INTELLIGENCE_BRIDGE_URL: "http://127.0.0.1:4317"
+      JENAN_INTELLIGENCE_BRIDGE_SECRET: "${JENAN_PORTAL_BRIDGE_SECRET:?Required}"
+      PLATFORM_ACCESS: "${PLATFORM_ACCESS:-open}"
+      PUBLIC_LAUNCH: "${PUBLIC_LAUNCH:-approved}"
+
+  map-world:
+    build:
+      context: ../../jenan-map-world
+      dockerfile: Dockerfile
+    container_name: jenan-map-world
+    restart: unless-stopped
+    network_mode: host
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 3072m
+    depends_on:
+      postgres-isolated:
+        condition: service_healthy
+      redis-quarantine:
+        condition: service_healthy
+      sovereign-core:
+        condition: service_started
+    command: ["npx", "next", "start", "-H", "127.0.0.1", "-p", "3003"]
+    environment:
+      NODE_ENV: production
+      HOSTNAME: "127.0.0.1"
+      PORT: "3003"
+      JENAN_WORLD_ID: map
+      JENAN_WORLD_CANONICAL_ORIGIN: "https://map.jenanpro.sa"
+      JENAN_MAP_DATABASE_URL: "postgresql://jenan_map_usr:${JENAN_PG_MAP_PASSWORD}@127.0.0.1:5432/jenan_map?schema=public"
+      JENAN_IDENTITY_DATABASE_URL: "postgresql://jenan_identity_usr:${JENAN_PG_IDENTITY_PASSWORD}@127.0.0.1:5432/jenan_identity?schema=public"
+      AUTH_SECRET: "${JENAN_MAP_AUTH_SECRET:?Required}"
+      JENAN_MAP_ENCRYPTION_KEYS: "${JENAN_MAP_ENCRYPTION_KEYS:?Required}"
+      JENAN_MAP_ENCRYPTION_ACTIVE_KEY: "v1"
+      JENAN_ENFORCE_WORLD_STORAGE_ID: map
+      JENAN_USE_HOST_ONLY_COOKIES: "1"
+      JENAN_QUARANTINE_REDIS_URL: "redis://:${JENAN_REDIS_PASSWORD}@127.0.0.1:6379"
+      JENAN_INTELLIGENCE_BRIDGE_URL: "http://127.0.0.1:4317"
+      JENAN_INTELLIGENCE_BRIDGE_SECRET: "${JENAN_PORTAL_BRIDGE_SECRET:?Required}"
+      PLATFORM_ACCESS: "${PLATFORM_ACCESS:-open}"
+      PUBLIC_LAUNCH: "${PUBLIC_LAUNCH:-approved}"
+
+  cloudflared-all-worlds:
+    profiles: ["tunnel"]
+    image: "${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:2025.4.0}"
+    container_name: jenan-cloudflared-all-worlds
+    restart: unless-stopped
+    network_mode: host
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
+    volumes:
+      - ./cloudflare/cloudflared-all-worlds.yml:/etc/cloudflared/config.yml:ro
+      - ./cloudflare/tunnel-credentials.json:/etc/cloudflared/credentials.json:ro
+    depends_on:
+      - business-world
+      - software-world
+      - map-world
+      - sovereign-core
+
+volumes:
+  jenan_pg_data:
+  jenan_redis_data:
+  jenan_factory_data:
+  jenan_immunity_data:

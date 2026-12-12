@@ -12,4 +12,5 @@ docs/
 .env
 .env.*
 deploy/cloudflare/cloudflared-config.yml
+deploy/cloudflare/cloudflared-all-worlds.yml
 deploy/cloudflare/*.json

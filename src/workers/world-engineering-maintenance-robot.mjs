@@ -70,7 +70,7 @@ const SECURITY_RULES = Object.freeze([
     severity: 'HIGH',
     titleAr: 'استخدام eval() أو new Function() مما يفتح ثغرة تنفيذ كود ويكسر CSP',
     remediationAr: 'أزل التنفيذ الديناميكي واستبدله بمنطق ثابت محكم.',
-    pattern: /\b(?:eval\s*\(|new\s+Function\s*\()/,
+    pattern: /(?<![.\w$])eval\s*\(|\bnew\s+Function\s*\(/,
     skipTests: true,
   },
   {
@@ -361,12 +361,20 @@ export function auditRepositoryLive({ worldKey, labelAr, repoPath }) {
     for (let idx = 0; idx < lines.length; idx += 1) {
       const lineText = lines[idx];
       if (!lineText || lineText.length > 2000) continue;
+      const trimmed = lineText.trim();
+      const isCommentLine =
+        trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*');
       for (const rule of ALL_LINE_RULES) {
         if (rule.skipTests && testFile) continue;
         if (rule.uiOnly && !isUiFile) continue;
+        if (isCommentLine && rule.id !== 'MAINT_TODO_FIXME') continue;
         // Never flag the scanner's own regex definitions
         if (file.rel.endsWith('world-engineering-maintenance-robot.mjs')) continue;
         if (rule.pattern.test(lineText)) {
+          if (rule.id === 'SEC_TABNABBING_TARGET_BLANK') {
+            const win = lines.slice(Math.max(0, idx - 3), Math.min(lines.length, idx + 4)).join(' ');
+            if (/\bnoopener\b/.test(win)) continue;
+          }
           addFinding({
             worldKey,
             ruleId: rule.id,

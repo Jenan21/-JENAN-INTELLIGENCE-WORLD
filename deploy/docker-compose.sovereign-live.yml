@@ -52,6 +52,9 @@ services:
       JENAN_PRELAUNCH_LOCK: "${JENAN_PRELAUNCH_LOCK:-1}"
       JENAN_PILOT_TRIO_ENABLED: "${JENAN_PILOT_TRIO_ENABLED:-0}"
       JENAN_WORLD_IMMUNITY_ENFORCE: "1"
+      JENAN_SENTINEL_24X7_ENABLED: "${JENAN_SENTINEL_24X7_ENABLED:-1}"
+      JENAN_SENTINEL_INTERVAL_MINUTES: "${JENAN_SENTINEL_INTERVAL_MINUTES:-60}"
+      JENAN_WORLD_HEALTH_URLS: "${JENAN_WORLD_HEALTH_URLS:-https://jenanpro.sa/api/health/live,https://tools.jenanpro.sa/api/health/live,https://map.jenanpro.sa/api/health/live}"
       JENAN_DB_PATH: /var/lib/jenan-factory/jenan-intelligence.sqlite
       JENAN_IMMUNITY_DB_PATH: /var/lib/jenan-security/world-immunity.sqlite
       JENAN_BACKUP_STAGE_DIR: /run/jenan-backup-stage

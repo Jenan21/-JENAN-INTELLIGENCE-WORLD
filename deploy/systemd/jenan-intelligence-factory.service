@@ -8,6 +8,8 @@ Type=simple
 User=jenan-factory
 Group=jenan-factory
 WorkingDirectory=/opt/jenan-intelligence-world
+Environment=JENAN_SENTINEL_24X7_ENABLED=1
+Environment=JENAN_SENTINEL_INTERVAL_MINUTES=60
 # Inject secrets exclusively from external Secret Manager rendered to tmpfs/0600 (never Git)
 EnvironmentFile=/run/jenan-secrets/factory.env
 ExecStartPre=/usr/bin/node /opt/jenan-intelligence-world/scripts/verify-secret-injection.mjs

@@ -982,6 +982,7 @@ export function createServer(options = {}) {
         path.startsWith('/api/v1/operations/') ||
         path.startsWith('/api/v1/swarms/') ||
         path.startsWith('/api/v1/hierarchy/') ||
+        path.startsWith('/api/v1/sentinel/') ||
         path.startsWith('/api/bridge/owner/executive/') ||
         path.startsWith('/api/bridge/owner/sales/') ||
         path.startsWith('/api/bridge/owner/orchestration/') ||
@@ -995,7 +996,8 @@ export function createServer(options = {}) {
         path.startsWith('/api/bridge/owner/trading/') ||
         path.startsWith('/api/bridge/owner/operations/') ||
         path.startsWith('/api/bridge/owner/swarms/') ||
-        path.startsWith('/api/bridge/owner/hierarchy/')
+        path.startsWith('/api/bridge/owner/hierarchy/') ||
+        path.startsWith('/api/bridge/owner/sentinel/')
       ) {
         if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
         const auth = req.headers.authorization || '';
@@ -1004,6 +1006,25 @@ export function createServer(options = {}) {
         const sub = path.startsWith('/api/bridge/owner/')
           ? '/api/v1/' + path.slice('/api/bridge/owner/'.length)
           : path;
+        if (req.method === 'GET' && sub === '/api/v1/sentinel/overview') {
+          return send(res, 200, sentinel24x7.overview(25));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/sentinel/run') {
+          const b = await requestBody(req, MAX_BODY);
+          const actor = resolvePortalActor(b);
+          const patrol = await sentinel24x7.runNow(actor, {
+            targets: Array.isArray(b?.targets) ? b.targets : undefined,
+          });
+          return send(res, 201, patrol);
+        }
+        if (req.method === 'POST' && sub === '/api/v1/sentinel/toggle') {
+          const b = await requestBody(req, MAX_BODY);
+          resolvePortalActor(b);
+          const status = b?.enabled === true
+            ? sentinel24x7.start({ intervalMinutes: b?.intervalMinutes })
+            : sentinel24x7.stop();
+          return send(res, 200, { sentinel: status });
+        }
 
         // Executive High Command
         if (req.method === 'GET' && sub === '/api/v1/executive/overview') {

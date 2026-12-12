@@ -8,3 +8,4 @@ node_modules/
 coverage/
 deploy/cloudflare/cloudflared-config.yml
 deploy/cloudflare/*.json
+deploy/cloudflare/cloudflared-all-worlds.yml

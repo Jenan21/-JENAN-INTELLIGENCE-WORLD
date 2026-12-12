@@ -282,6 +282,7 @@ import {
   runHierarchicalMissionToAdmin,
   decideAdminRecommendation,
 } from './swarms/robot-command-hierarchy.mjs';
+import { createSentinel24x7Controller } from './workers/sentinel-24x7-scheduler.mjs';
 import {createControlAuthority} from './security/control-authority.mjs';
 import {openImmunityStore} from './security/immunity-store.mjs';
 import {createWorldGatewayAdmission} from './security/gateway-admission.mjs';
@@ -424,6 +425,10 @@ export function createServer(options = {}) {
   const expectedOwnerUserId = (options.ownerUserId ?? process.env.JENAN_INTELLIGENCE_OWNER_USER_ID ?? '').trim() || null;
   const ownerPasswordEnv = options.env ?? process.env;
   const modelFetchImpl = options.modelFetchImpl ?? globalThis.fetch;
+  const sentinel24x7 = createSentinel24x7Controller(db, { env: ownerPasswordEnv, fetchImpl: modelFetchImpl });
+  if (ownerPasswordEnv.JENAN_SENTINEL_24X7_ENABLED === '1') {
+    sentinel24x7.start();
+  }
   const modelEnv = options.modelEnv ?? process.env;
   const creativeStorageRoot = options.creativeStorageRoot;
   const engineStorageRoot = options.engineStorageRoot;
@@ -2182,6 +2187,9 @@ export function createServer(options = {}) {
           catalog: getCommandHierarchyCatalog(),
         });
       }
+      if (req.method === 'GET' && path === '/api/admin/engineering-audits') {
+        return send(res, 200, sentinel24x7.overview(25));
+      }
       if (req.method === 'GET' && path === '/api/admin/exchange-sim/snapshot') {
         return send(res, 200, readExchangeSimSnapshotSafe(url.searchParams));
       }
@@ -2356,12 +2364,25 @@ export function createServer(options = {}) {
         if (path === '/api/admin/hierarchy/decide') {
           return send(res, 200, decideAdminRecommendation(db, b, localOwner, { env: ownerPasswordEnv }));
         }
+        if (path === '/api/admin/engineering-audits/run') {
+          const patrol = await sentinel24x7.runNow(localOwner, {
+            targets: Array.isArray(b?.targets) ? b.targets : undefined,
+          });
+          return send(res, 201, patrol);
+        }
+        if (path === '/api/admin/engineering-audits/sentinel') {
+          const status = b?.enabled === true
+            ? sentinel24x7.start({ intervalMinutes: b?.intervalMinutes })
+            : sentinel24x7.stop();
+          return send(res, 200, { sentinel: status });
+        }
         if (path === '/api/admin/experiments') return send(res, 201, proposeExperiment(db, b));
       }
       return send(res, 404, { error: 'Route unavailable' });
     } catch (err) { if (!res.headersSent) fail(res, err); }
   });
-  return { server, db, securityDb };
+  server.on('close', () => sentinel24x7.stop());
+  return { server, db, securityDb, sentinel24x7 };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

@@ -1,0 +1,21 @@
+[Unit]
+Description=JENAN Intelligence World — 24/7 Sovereign Robot Sentinel & Patrol Daemon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/jenan-intelligence-world
+Environment=NODE_ENV=production
+Environment=JENAN_SENTINEL_24X7_ENABLED=1
+Environment=JENAN_SENTINEL_INTERVAL_MINUTES=60
+EnvironmentFile=-/etc/jenan/intelligence-world.env
+ExecStart=/usr/bin/node /opt/jenan-intelligence-world/src/server.mjs
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/jenan-intelligence-world/data
+
+[Install]
+WantedBy=multi-user.target

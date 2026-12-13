@@ -874,6 +874,202 @@ export function getRobotGenome(db, robotId, { env = process.env } = {}) {
   return decodeGenomeRow(row, env);
 }
 
+/**
+ * One-step Hybrid Robot Manufacturing:
+ * Synthesizes a brand-new child robot in `factory_robots` by cross-breeding 2 or more
+ * parent robots (`parentRobotIds`) or parent genomes (`parentGenomeIds`), optionally
+ * infusing extra custom/inline/catalog genes and behavioral trait overrides at `0.00 SAR`.
+ */
+export function manufactureHybridRobot(db, input, actor, { env = process.env } = {}) {
+  ensureRobotProductionEngineSchema(db);
+  ensureCustomGenomeSchema(db);
+  ensureRobotConstitutionSchema(db);
+  requireOwner(actor);
+  assertSovereignSanitizedPayload(input, { context: 'factory.manufactureHybridRobot' });
+
+  const resolvedParentGenomeIds = [];
+  if (Array.isArray(input?.parentGenomeIds)) {
+    for (const gid of input.parentGenomeIds) {
+      if (typeof gid === 'string' && gid.trim()) resolvedParentGenomeIds.push(gid.trim());
+    }
+  }
+  if (Array.isArray(input?.parentRobotIds)) {
+    for (const rid of input.parentRobotIds) {
+      if (typeof rid !== 'string' || !rid.trim()) continue;
+      const gRow = get(
+        db,
+        `SELECT id FROM composed_robot_genomes WHERE robot_id=? AND status='ACTIVE'`,
+        rid.trim(),
+      );
+      if (!gRow) {
+        throw new DomainError(`Parent robot '${rid}' has no active composed genome`, 404);
+      }
+      resolvedParentGenomeIds.push(gRow.id);
+    }
+  }
+  const uniqueParentGenomeIds = [...new Set(resolvedParentGenomeIds)];
+  if (uniqueParentGenomeIds.length < 2) {
+    throw new DomainError(
+      'manufactureHybridRobot requires at least 2 distinct parent robots or parent genomes',
+      400,
+    );
+  }
+
+  const name = cleanText(input?.name, 'name', 160);
+  const world = cleanText(input?.world || 'intelligence', 'world', 70).toLowerCase();
+  if (!/^[a-z][a-z0-9_-]{1,69}$/.test(world)) throw new DomainError('Invalid world identifier', 400);
+  const team = cleanText(input?.team || 'Hybrid Sovereign Fleet', 'team', 120);
+  const specialization = cleanText(
+    input?.specialization || 'hybrid-multi-domain-specialist',
+    'specialization',
+    160,
+  );
+  const mission = input?.mission ? cleanText(input.mission, 'mission', 1000) : null;
+
+  return transact(db, () => {
+    const robotId = randomUUID();
+    const slug = `${slugifyCode(name, 'hybrid').slice(0, 60)}-${robotId.slice(0, 8)}`;
+    const ts = nowIso();
+
+    run(
+      db,
+      `INSERT INTO factory_robots (
+        id, slug, name, world, team, blueprint_id, specialization,
+        intelligence, skill, experience, status, is_visible, notes, created_by, created_at, updated_at
+      ) VALUES (?,?,?,?,?,'custom.sovereign.hybrid',?,0,0,0,'REVIEW',1,?,?,?,?)`,
+      robotId,
+      slug,
+      name,
+      world,
+      team,
+      specialization,
+      mission,
+      actor.id,
+      ts,
+      ts,
+    );
+
+    const genome = composeHybridGenome(
+      db,
+      {
+        robotId,
+        parentGenomeIds: uniqueParentGenomeIds,
+        extraCatalogGeneIds: input?.extraCatalogGeneIds ?? [],
+        extraCustomGeneIds: input?.extraCustomGeneIds ?? [],
+        inlineCustomGenes: input?.inlineCustomGenes ?? [],
+        traitOverrides: input?.traitOverrides ?? [],
+        specifications: {
+          ...(input?.specifications ?? {}),
+          primarySpecialization: specialization,
+          mission,
+        },
+        rationale:
+          input?.rationale ||
+          `Hybrid child robot synthesized from ${uniqueParentGenomeIds.length} parent genomes`,
+      },
+      actor,
+      { env },
+    );
+
+    const constSpec = input?.constitution ?? {};
+    const policyTier = constSpec.policyTier || 'DEPARTMENT_SCOPED';
+    const constitution = issueRobotConstitution(
+      db,
+      {
+        robotId,
+        policyTier,
+        title: constSpec.title || `دستور الهجين السيادي ${name}`,
+        rules: constSpec.rules ?? {
+          ...(policyTier === 'DEPARTMENT_SCOPED'
+            ? { allowedWorlds: [world], allowedDepartments: [team, specialization] }
+            : {}),
+          limits: {
+            maxDailyBudgetSar: '0.00',
+            maxSingleActionCostSar: '0.00',
+            requireOwnerApprovalAboveSar: '0.00',
+          },
+        },
+        rationale: constSpec.rationale || 'Issued at hybrid robot production time',
+      },
+      actor,
+      { env },
+    );
+
+    writeGenomeAudit(db, actor.id, 'HYBRID_ROBOT_MANUFACTURED', robotId, {
+      name,
+      world,
+      specialization,
+      parentGenomeIds: uniqueParentGenomeIds,
+      genomeId: genome.id,
+      constitutionId: constitution.id,
+    });
+
+    return Object.freeze({
+      robot: Object.freeze({
+        id: robotId,
+        slug,
+        name,
+        world,
+        team,
+        blueprintId: 'custom.sovereign.hybrid',
+        specialization,
+        status: 'REVIEW',
+        createdAt: ts,
+      }),
+      genome,
+      constitution,
+      parentGenomeIds: uniqueParentGenomeIds,
+      productionCostSar: '0.00',
+      activationState: 'PRODUCED_AWAITING_ACADEMY_AND_OWNER_LAUNCH',
+      executable: false,
+    });
+  });
+}
+
+export function listComposedRobots(db, { limit = 100 } = {}) {
+  ensureRobotProductionEngineSchema(db);
+  ensureCustomGenomeSchema(db);
+  const max = Math.max(1, Math.min(500, Number(limit) || 100));
+  const rows = all(
+    db,
+    `SELECT r.id, r.slug, r.name, r.world, r.team, r.blueprint_id, r.specialization, r.status, r.created_at,
+            g.id AS genome_id, g.generation, g.catalog_gene_ids_json, g.custom_gene_ids_json,
+            g.traits_json, g.parent_genome_ids_json, g.genome_digest
+     FROM composed_robot_genomes g
+     JOIN factory_robots r ON r.id = g.robot_id
+     WHERE g.status = 'ACTIVE'
+     ORDER BY r.created_at DESC
+     LIMIT ?`,
+    max,
+  );
+  return rows.map((r) => {
+    const catIds = JSON.parse(r.catalog_gene_ids_json || '[]');
+    const custIds = JSON.parse(r.custom_gene_ids_json || '[]');
+    const traits = JSON.parse(r.traits_json || '[]');
+    const parents = JSON.parse(r.parent_genome_ids_json || '[]');
+    return Object.freeze({
+      id: r.id,
+      slug: r.slug,
+      name: r.name,
+      world: r.world,
+      team: r.team,
+      blueprintId: r.blueprint_id,
+      specialization: r.specialization,
+      status: r.status,
+      genomeId: r.genome_id,
+      generation: r.generation,
+      catalogGeneIds: catIds,
+      customGeneIds: custIds,
+      totalGenesCount: catIds.length + custIds.length,
+      traitsCount: traits.length,
+      parentGenomeIds: parents,
+      isHybrid: parents.length >= 2 || r.blueprint_id === 'custom.sovereign.hybrid',
+      genomeDigest: r.genome_digest,
+      createdAt: r.created_at,
+    });
+  });
+}
+
 export function getCustomGenomeSummary(db) {
   ensureCustomGenomeSchema(db);
   return Object.freeze({

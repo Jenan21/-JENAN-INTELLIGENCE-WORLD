@@ -155,6 +155,8 @@ import {
   composeHybridGenome,
   upgradeRobotGenome,
   manufactureCustomRobot,
+  manufactureHybridRobot,
+  listComposedRobots,
   getRobotGenome,
   getCustomGenomeSummary,
 } from './factory/custom-genome-composer.mjs';
@@ -270,6 +272,7 @@ import {
   getSovereignSwarmsCatalog,
   getSovereignSwarmsOverview,
   provisionSovereignSwarms,
+  createCustomSwarm,
   assignCustomSpecialistToSwarm,
   executeSovereignSwarmMission,
 } from './swarms/sovereign-swarms-corps.mjs';
@@ -1507,10 +1510,19 @@ export function createServer(options = {}) {
           const actor = resolvePortalActor(b);
           return send(res, 200, upgradeRobotGenome(db, b, actor, { env: ownerPasswordEnv }));
         }
+        if (req.method === 'GET' && sub === '/api/v1/factory/genomes/robots') {
+          const limit = Number(url.searchParams.get('limit') || 100);
+          return send(res, 200, { items: listComposedRobots(db, { limit }) });
+        }
         if (req.method === 'POST' && sub === '/api/v1/factory/robots/manufacture-custom') {
           const b = await requestBody(req);
           const actor = resolvePortalActor(b);
           return send(res, 201, manufactureCustomRobot(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/factory/robots/manufacture-hybrid') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, manufactureHybridRobot(db, b, actor, { env: ownerPasswordEnv }));
         }
 
         // Sovereign Dark-Genome Production & Hybridization Forge (Defensive + Fail-Closed Containment)
@@ -1925,6 +1937,11 @@ export function createServer(options = {}) {
           const actor = resolvePortalActor(b);
           return send(res, 201, provisionSovereignSwarms(db, b, actor, { env: ownerPasswordEnv }));
         }
+        if (req.method === 'POST' && sub === '/api/v1/swarms/create') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, createCustomSwarm(db, b, actor));
+        }
         if (req.method === 'POST' && sub === '/api/v1/swarms/specialists/assign') {
           const b = await requestBody(req);
           const actor = resolvePortalActor(b);
@@ -2190,6 +2207,14 @@ export function createServer(options = {}) {
           factoryRobots: listFactoryRobots(db, { limit: 100 }),
         });
       }
+      if (req.method === 'GET' && path === '/api/admin/genomes') {
+        return send(res, 200, {
+          summary: getCustomGenomeSummary(db),
+          customGenes: listAvailableGenes(db, { includeCatalog: false, includeCustom: true, limit: 200 }).items,
+          catalogGenesSample: listAvailableGenes(db, { includeCatalog: true, includeCustom: false, limit: 100 }).items,
+          composedRobots: listComposedRobots(db, { limit: 100 }),
+        });
+      }
       if (req.method === 'GET' && path === '/api/admin/crypto-corps') {
         return send(res, 200, {
           overview: getCryptoCorpsOverview(db, { env: ownerPasswordEnv }),
@@ -2357,8 +2382,23 @@ export function createServer(options = {}) {
         if (path === '/api/admin/swarms/provision') {
           return send(res, 201, provisionSovereignSwarms(db, b, localOwner, { env: ownerPasswordEnv }));
         }
+        if (path === '/api/admin/swarms/create') {
+          return send(res, 201, createCustomSwarm(db, b, localOwner));
+        }
         if (path === '/api/admin/swarms/assign') {
           return send(res, 201, assignCustomSpecialistToSwarm(db, b, localOwner, { env: ownerPasswordEnv }));
+        }
+        if (path === '/api/admin/genomes/genes') {
+          return send(res, 201, registerCustomGene(db, b, localOwner));
+        }
+        if (path === '/api/admin/genomes/manufacture') {
+          return send(res, 201, manufactureCustomRobot(db, b, localOwner, { env: ownerPasswordEnv }));
+        }
+        if (path === '/api/admin/genomes/hybrid-robot') {
+          return send(res, 201, manufactureHybridRobot(db, b, localOwner, { env: ownerPasswordEnv }));
+        }
+        if (path === '/api/admin/genomes/upgrade') {
+          return send(res, 200, upgradeRobotGenome(db, b, localOwner, { env: ownerPasswordEnv }));
         }
         if (path === '/api/admin/swarms/mission') {
           const missionRes = await executeSovereignSwarmMission(db, b, localOwner, {

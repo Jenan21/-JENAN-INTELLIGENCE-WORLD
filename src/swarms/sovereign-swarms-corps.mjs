@@ -1214,7 +1214,7 @@ export function getSovereignSwarmsOverview(db, { env = process.env } = {}) {
 
   return Object.freeze({
     provisioned: swarmRows.length > 0,
-    fullyProvisioned: swarmRows.length === catalog.totalSwarms && memberRows.length >= catalog.totalSpecialists,
+    fullyProvisioned: swarmRows.length >= catalog.totalSwarms && memberRows.length >= catalog.totalSpecialists,
     costGuarantee: Object.freeze({
       productionCostSar: '0.00',
       totalRuntimeSpentSar: '0.00',
@@ -1438,7 +1438,89 @@ export function provisionSovereignSwarms(db, input = {}, actor, { env = process.
 }
 
 /**
- * Dynamically adds a new custom specialist robot to ANY existing world/section swarm at `0.00 SAR`.
+ * Creates a brand-new custom swarm in ANY world (`INTERNAL` or `EXTERNAL` wing) at `0.00 SAR`
+ * — no ceiling on the number or specialty of swarms.
+ */
+export function createCustomSwarm(db, input, actor) {
+  ensureSovereignSwarmsSchema(db);
+  requireAuthorizedSwarmActor(actor, ['SUPER_ADMIN']);
+  assertSovereignSanitizedPayload(input, { context: 'swarms.createCustomSwarm' });
+  assertSwarmsNotHalted(db);
+
+  const rawKey = cleanText(input?.swarmKey || input?.nameEn || input?.nameAr, 'swarmKey', 80)
+    .toUpperCase()
+    .replace(/[^A-Z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  const swarmKey = rawKey || `CUSTOM_SWARM_${randomUUID().slice(0, 8).toUpperCase()}`;
+  const wing = String(input?.wing || 'INTERNAL').trim().toUpperCase();
+  if (wing !== 'INTERNAL' && wing !== 'EXTERNAL') {
+    throw new DomainError(`Invalid wing '${wing}' (expected INTERNAL or EXTERNAL)`, 400);
+  }
+  const world = cleanText(input?.world || 'intelligence', 'world', 70).toLowerCase();
+  if (!/^[a-z][a-z0-9_-]{1,69}$/.test(world)) {
+    throw new DomainError('Invalid world identifier', 400);
+  }
+  const nameAr = cleanText(input?.nameAr, 'nameAr', 160);
+  const nameEn = cleanText(input?.nameEn || nameAr, 'nameEn', 160);
+  const sectionAr = cleanText(input?.sectionAr || nameAr, 'sectionAr', 160);
+  const sectionKey = cleanText(input?.sectionKey || swarmKey.toLowerCase(), 'sectionKey', 80)
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-');
+  const missionAr = cleanText(input?.missionAr || nameAr, 'missionAr', 600);
+
+  return transact(db, () => {
+    const existing = get(db, `SELECT * FROM sovereign_swarms WHERE swarm_key=?`, swarmKey);
+    if (existing) {
+      if (input?.upsert === true) {
+        return Object.freeze({
+          swarmKey: existing.swarm_key,
+          wing: existing.wing,
+          world: existing.world,
+          nameAr: existing.name_ar,
+          created: false,
+          productionCostSar: '0.00',
+        });
+      }
+      throw new DomainError(`Swarm '${swarmKey}' already exists`, 409);
+    }
+    const ts = nowIso();
+    run(
+      db,
+      `INSERT INTO sovereign_swarms (
+        swarm_key, wing, world, section_key, section_ar, name_ar, name_en, mission_ar,
+        cost_model, status, specialists_count, missions_executed, total_cost_sar,
+        provisioned_by, provisioned_at, updated_at
+      ) VALUES (?,?,?,?,?,?,?,?,'ZERO_COST_OPEN_SOURCE','ACTIVE_DETERMINISTIC',0,0,'0.00',?,?,?)`,
+      swarmKey,
+      wing,
+      world,
+      sectionKey,
+      sectionAr,
+      nameAr,
+      nameEn,
+      missionAr,
+      actor.id,
+      ts,
+      ts,
+    );
+    return Object.freeze({
+      swarmKey,
+      wing,
+      world,
+      sectionKey,
+      sectionAr,
+      nameAr,
+      nameEn,
+      missionAr,
+      created: true,
+      productionCostSar: '0.00',
+    });
+  });
+}
+
+/**
+ * Dynamically adds a new custom specialist robot to ANY world/section swarm at `0.00 SAR`
+ * with ZERO artificial restrictions on robot role/type, blueprint cage, or custom/inline/catalog genes & traits.
  */
 export function assignCustomSpecialistToSwarm(db, input, actor, { env = process.env } = {}) {
   ensureSovereignSwarmsSchema(db);
@@ -1446,29 +1528,69 @@ export function assignCustomSpecialistToSwarm(db, input, actor, { env = process.
   assertSovereignSanitizedPayload(input, { context: 'swarms.assignCustomSpecialistToSwarm' });
   assertSwarmsNotHalted(db);
 
-  const swarmKey = cleanText(input?.swarmKey, 'swarmKey', 80).toUpperCase();
-  const swarm = get(db, `SELECT * FROM sovereign_swarms WHERE swarm_key=?`, swarmKey);
+  const swarmKey = cleanText(input?.swarmKey, 'swarmKey', 80)
+    .toUpperCase()
+    .replace(/[^A-Z0-9_]+/g, '_');
+  let swarm = get(db, `SELECT * FROM sovereign_swarms WHERE swarm_key=?`, swarmKey);
+  if (!swarm && input?.autoCreateSwarm === true) {
+    createCustomSwarm(
+      db,
+      {
+        swarmKey,
+        wing: input?.wing || 'INTERNAL',
+        world: input?.world || 'intelligence',
+        nameAr: input?.swarmNameAr || `سرب مخصّص (${swarmKey})`,
+        missionAr: input?.serviceAr || `سرب متخصص مفتوح (${swarmKey})`,
+        upsert: true,
+      },
+      actor,
+    );
+    swarm = get(db, `SELECT * FROM sovereign_swarms WHERE swarm_key=?`, swarmKey);
+  }
   if (!swarm) {
     throw new DomainError(`Swarm '${swarmKey}' must be provisioned before adding custom specialists`, 404);
   }
-  const slotKey = cleanText(input?.slotKey, 'slotKey', 80).toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
-  const roleKey = cleanText(input?.roleKey || 'ANALYSIS', 'roleKey', 40).toUpperCase();
-  if (!SWARM_FUNCTIONAL_ROLES[roleKey]) {
-    throw new DomainError(`Invalid functional roleKey: ${roleKey}`, 400);
+
+  const rawSlot = input?.slotKey || `custom-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`;
+  const slotKey = cleanText(String(rawSlot), 'slotKey', 80).toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
+
+  // Allow ANY preset functional role OR ANY custom free-form role/type identifier!
+  const roleKey = cleanText(input?.roleKey || 'CUSTOM_SPECIALIST', 'roleKey', 60)
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]+/g, '_');
+  if (!/^[A-Z][A-Z0-9_-]{1,59}$/.test(roleKey)) {
+    throw new DomainError(`Invalid roleKey identifier: ${roleKey}`, 400);
   }
+
   const nameAr = cleanText(input?.nameAr, 'nameAr', 160);
-  const serviceKey = cleanText(input?.serviceKey, 'serviceKey', 80);
-  const serviceAr = cleanText(input?.serviceAr, 'serviceAr', 160);
-  const blueprintId = cleanText(input?.blueprintId || 'platform.software-engineering.inventor', 'blueprintId', 140);
-  if (!VALID_BLUEPRINTS.has(blueprintId)) {
-    throw new DomainError(`Unknown blueprintId: ${blueprintId}`, 404);
+  const serviceAr = cleanText(input?.serviceAr || nameAr, 'serviceAr', 160);
+  const serviceKey = cleanText(input?.serviceKey || slotKey, 'serviceKey', 80);
+
+  // Blueprint is completely optional — zero blueprint cage (`null` or `'custom.sovereign.composed'` allowed)!
+  const rawBlueprint = typeof input?.blueprintId === 'string' ? input.blueprintId.trim() : '';
+  const isComposedFree = !rawBlueprint || rawBlueprint === 'custom.sovereign.composed';
+  if (!isComposedFree && !VALID_BLUEPRINTS.has(rawBlueprint)) {
+    throw new DomainError(`Unknown blueprintId: ${rawBlueprint}`, 404);
   }
+  const baseBlueprintForGenome = isComposedFree ? null : rawBlueprint;
+  const storedBlueprintId = isComposedFree ? 'custom.sovereign.composed' : rawBlueprint;
+
   const boundEngines = Array.isArray(input?.boundEngines) && input.boundEngines.length > 0
     ? [...new Set(input.boundEngines.map((e) => cleanText(e, 'boundEngine', 80)))]
     : ['files'];
   for (const e of boundEngines) {
     if (!VALID_ENGINES.has(e)) throw new DomainError(`Unknown boundEngine: ${e}`, 400);
   }
+
+  const extraCustomGeneIds = Array.isArray(input?.customGeneIds)
+    ? input.customGeneIds.filter((g) => typeof g === 'string' && g.trim()).map((g) => g.trim())
+    : [];
+  const catalogGeneIds = Array.isArray(input?.catalogGeneIds)
+    ? input.catalogGeneIds.filter((g) => typeof g === 'string' && g.trim()).map((g) => g.trim())
+    : [];
+  const inlineCustomGenes = Array.isArray(input?.inlineCustomGenes) ? input.inlineCustomGenes : [];
+  const traits = Array.isArray(input?.traits) ? input.traits : [];
+  const policyTier = input?.policyTier || 'DEPARTMENT_SCOPED';
 
   return transact(db, () => {
     const existing = get(db, `SELECT id FROM sovereign_swarm_members WHERE swarm_key=? AND slot_key=?`, swarmKey, slotKey);
@@ -1477,28 +1599,41 @@ export function assignCustomSpecialistToSwarm(db, input, actor, { env = process.
     const registeredGenes = ZERO_COST_SWARM_GENES.map((g) =>
       registerCustomGene(db, { ...g, upsert: true }, actor),
     );
+    const mergedCustomGeneIds = [
+      ...new Set([...registeredGenes.map((g) => g.code), ...extraCustomGeneIds]),
+    ];
+
     const manufactured = manufactureCustomRobot(
       db,
       {
         name: `${nameAr} [${swarmKey}]`,
         world: swarm.world,
         team: swarm.name_ar.slice(0, 110),
-        baseBlueprintId: blueprintId,
+        baseBlueprintId: baseBlueprintForGenome,
         specialization: `${serviceKey}-${roleKey.toLowerCase()}`,
         mission: `${serviceAr} — ${swarm.mission_ar}`.slice(0, 900),
-        customGeneIds: registeredGenes.map((g) => g.code),
+        catalogGeneIds,
+        customGeneIds: mergedCustomGeneIds,
+        inlineCustomGenes,
+        traits,
         boundEngines,
         constitution: {
-          policyTier: 'DEPARTMENT_SCOPED',
-          allowedWorlds: [swarm.world],
-          allowedDepartments: [swarm.section_key],
-          allowedEngines: boundEngines,
-          limits: {
-            maxDailyTasks: 1000,
-            maxConcurrentTasks: 10,
-            maxDailyBudgetSar: '0.00',
-            maxSingleActionCostSar: '0.00',
-            requireOwnerApprovalAboveSar: '0.00',
+          policyTier,
+          rules: {
+            ...(policyTier === 'DEPARTMENT_SCOPED'
+              ? {
+                  allowedWorlds: [swarm.world],
+                  allowedDepartments: [swarm.section_key],
+                  allowedEngines: boundEngines,
+                }
+              : {}),
+            limits: {
+              maxDailyTasks: 1000,
+              maxConcurrentTasks: 10,
+              maxDailyBudgetSar: '0.00',
+              maxSingleActionCostSar: '0.00',
+              requireOwnerApprovalAboveSar: '0.00',
+            },
           },
         },
       },
@@ -1532,7 +1667,7 @@ export function assignCustomSpecialistToSwarm(db, input, actor, { env = process.
       serviceKey,
       serviceAr,
       swarm.world,
-      blueprintId,
+      storedBlueprintId,
       `${serviceKey}-${roleKey.toLowerCase()}`,
       JSON.stringify(boundEngines),
       ts,
@@ -1545,7 +1680,11 @@ export function assignCustomSpecialistToSwarm(db, input, actor, { env = process.
       memberId,
       swarmKey,
       slotKey,
+      roleKey,
+      blueprintId: storedBlueprintId,
       robotId: manufactured.robot.id,
+      genomeId: manufactured.genome.id,
+      totalGenesCount: manufactured.genome.totalGenesCount,
       academyProfileId: academy.academyProfileId,
       productionCostSar: '0.00',
     });

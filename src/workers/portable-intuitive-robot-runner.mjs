@@ -82,6 +82,13 @@ export function ensurePortableIntuitiveRobotSchema(db) {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_robot_intuitive_missions_created ON robot_intuitive_missions(created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS robot_screen_preferences (
+      robot_id TEXT PRIMARY KEY,
+      screen_enabled INTEGER NOT NULL DEFAULT 0 CHECK(screen_enabled IN (0, 1)),
+      updated_by TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
 }
 
@@ -194,6 +201,73 @@ function resolveBoundedScanPath(requestedPath, { env = process.env, allowedScanR
   return realCandidate;
 }
 
+export function getRobotScreenMode(db, robotId) {
+  ensurePortableIntuitiveRobotSchema(db);
+  const cleanId = cleanField(robotId, 'robotId', 120);
+  const row = get(db, `SELECT screen_enabled, updated_at FROM robot_screen_preferences WHERE robot_id=?`, cleanId);
+  const screenEnabled = row?.screen_enabled === 1;
+  return Object.freeze({
+    robotId: cleanId,
+    screenEnabled,
+    mode: screenEnabled ? 'INTERACTIVE_SCREEN' : 'HEADLESS_NO_SCREEN',
+    updatedAt: row?.updated_at || null,
+  });
+}
+
+export function listRobotScreenModes(db) {
+  ensurePortableIntuitiveRobotSchema(db);
+  return all(db, `SELECT robot_id, screen_enabled, updated_at FROM robot_screen_preferences`).map((r) => ({
+    robotId: r.robot_id,
+    screenEnabled: r.screen_enabled === 1,
+    mode: r.screen_enabled === 1 ? 'INTERACTIVE_SCREEN' : 'HEADLESS_NO_SCREEN',
+    updatedAt: r.updated_at,
+  }));
+}
+
+/**
+ * Explicitly enables or disables Interactive Screen Mode on any manufactured robot:
+ * - `screenEnabled: true`  -> `INTERACTIVE_SCREEN` (activates mobile/iPad/desktop `.html` screen export)
+ * - `screenEnabled: false` -> `HEADLESS_NO_SCREEN` (pure silent/headless engine; refuses screen activation/export)
+ */
+export function setRobotScreenMode(db, input, actor, { env = process.env } = {}) {
+  ensurePortableIntuitiveRobotSchema(db);
+  requireAuthorizedOwnerOrCommander(actor);
+  assertSovereignSanitizedPayload(input, { context: 'workers.setRobotScreenMode' });
+  assertGlobalKillSwitchOpen(db);
+
+  if (typeof input?.screenEnabled !== 'boolean') {
+    throw new DomainError('screenEnabled must be a boolean', 400);
+  }
+  const { robot, darkContainment } = loadRobotCard(db, input?.robotId, { env });
+  if (darkContainment.isDarkContained && input.screenEnabled) {
+    throw new DomainError(
+      'Dark-contained robots cannot activate portable interactive screens outside Intelligence World containment',
+      403,
+    );
+  }
+  const ts = nowIso();
+  run(
+    db,
+    `INSERT INTO robot_screen_preferences (robot_id, screen_enabled, updated_by, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(robot_id) DO UPDATE SET
+       screen_enabled = excluded.screen_enabled,
+       updated_by = excluded.updated_by,
+       updated_at = excluded.updated_at`,
+    robot.id,
+    input.screenEnabled ? 1 : 0,
+    actor.id,
+    ts,
+  );
+  return Object.freeze({
+    robotId: robot.id,
+    robotName: robot.name,
+    screenEnabled: input.screenEnabled,
+    mode: input.screenEnabled ? 'INTERACTIVE_SCREEN' : 'HEADLESS_NO_SCREEN',
+    updatedAt: ts,
+  });
+}
+
 /**
  * Directs a manufactured robot to a specific target entity (department, world, branch, project)
  * and target runtime environment (`PORTABLE_ANY_DEVICE`, `INTELLIGENCE_HUB`, `DEDICATED_WORLD_SERVER`).
@@ -213,6 +287,10 @@ export function assignRobotToTargetEntity(db, input, actor, { env = process.env 
   if (darkContainment.isDarkContained && targetDevice !== 'INTELLIGENCE_HUB') {
     throw new DomainError('Dark-contained robots are restricted strictly to INTELLIGENCE_HUB containment', 403);
   }
+  if (typeof input?.screenEnabled === 'boolean') {
+    setRobotScreenMode(db, { robotId: robot.id, screenEnabled: input.screenEnabled }, actor, { env });
+  }
+  const screenState = getRobotScreenMode(db, robot.id);
   const scopeNote = input?.scopeNote ? cleanField(String(input.scopeNote), 'scopeNote', 500) : null;
   const id = `assign_${randomUUID()}`;
   const ts = nowIso();
@@ -237,6 +315,8 @@ export function assignRobotToTargetEntity(db, input, actor, { env = process.env 
     robotName: robot.name,
     targetEntity,
     targetDevice,
+    screenEnabled: screenState.screenEnabled,
+    screenMode: screenState.mode,
     scopeNote,
     costSar: '0.00',
     createdAt: ts,
@@ -349,6 +429,9 @@ export async function dispatchIntuitiveRobotMission(
     });
   }
 
+  if (typeof input?.screenEnabled === 'boolean') {
+    setRobotScreenMode(db, { robotId: robot.id, screenEnabled: input.screenEnabled }, actor, { env });
+  }
   if (input?.targetEntity || !assignment) {
     assignRobotToTargetEntity(
       db,
@@ -357,6 +440,7 @@ export async function dispatchIntuitiveRobotMission(
       { env },
     );
   }
+  const activeScreenState = getRobotScreenMode(db, robot.id);
 
   const intentDomain = classifyIntuitiveIntent(directiveAr, robot.specialization);
   const activeTraits = (genome?.traits || []).map((t) => t.labelAr || t.key).slice(0, 6);
@@ -542,6 +626,8 @@ export async function dispatchIntuitiveRobotMission(
       specialization: robot.specialization,
       genesCount,
       activeTraits,
+      screenEnabled: activeScreenState.screenEnabled,
+      screenMode: activeScreenState.mode,
     },
     targetEntity,
     targetDevice,
@@ -609,25 +695,22 @@ function safeEmbedJson(obj) {
     .replace(/\u2029/g, '\\u2029');
 }
 
-/**
- * Exports ANY non-dark manufactured robot as a self-contained, zero-dependency, lightweight `.mjs`
- * executable agent that runs on ANY Windows, macOS, or Linux computer/server (`Node >= 20`).
- * NEVER embeds server secrets, keys, or tokens, and strictly refuses Dark-Genome containment escape.
- */
-export function exportPortableRobotCapsule(db, robotId, actor, { env = process.env } = {}) {
-  ensurePortableIntuitiveRobotSchema(db);
-  requireAuthorizedOwnerOrCommander(actor);
-  assertGlobalKillSwitchOpen(db);
+function escapeHtmlText(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
-  const { robot, genome, constitution, assignment, darkContainment } = loadRobotCard(db, robotId, { env });
-  if (darkContainment.isDarkContained) {
-    throw new DomainError('Dark-contained robots cannot be exported outside Intelligence World containment', 403);
-  }
-
-  const manifestCore = {
+function buildPortableManifestCore(robot, genome, constitution, assignment, screenState) {
+  return {
     schema: 'jenan.portable-robot-capsule.v1',
     exportedAt: nowIso(),
     costModel: 'ZERO_COST_SOVEREIGN_0_SAR',
+    screenMode: screenState.mode,
+    screenEnabled: screenState.screenEnabled,
     robot: {
       id: robot.id,
       slug: robot.slug || robot.id,
@@ -678,6 +761,24 @@ export function exportPortableRobotCapsule(db, robotId, actor, { env = process.e
       dailyBudgetCapSar: '0.00',
     },
   };
+}
+
+/**
+ * Exports ANY non-dark manufactured robot as a self-contained, zero-dependency, lightweight `.mjs`
+ * headless/CLI executable agent that runs on ANY Windows, macOS, or Linux computer/server (`Node >= 20`).
+ * NEVER embeds server secrets, keys, or tokens, and strictly refuses Dark-Genome containment escape.
+ */
+export function exportPortableRobotCapsule(db, robotId, actor, { env = process.env } = {}) {
+  ensurePortableIntuitiveRobotSchema(db);
+  requireAuthorizedOwnerOrCommander(actor);
+  assertGlobalKillSwitchOpen(db);
+
+  const { robot, genome, constitution, assignment, darkContainment } = loadRobotCard(db, robotId, { env });
+  if (darkContainment.isDarkContained) {
+    throw new DomainError('Dark-contained robots cannot be exported outside Intelligence World containment', 403);
+  }
+  const screenState = getRobotScreenMode(db, robot.id);
+  const manifestCore = buildPortableManifestCore(robot, genome, constitution, assignment, screenState);
 
   const manifestSha256 = createHash('sha256').update(JSON.stringify(manifestCore)).digest('hex');
   const safeSlug =
@@ -829,3 +930,239 @@ if (args.includes('--audit')) {
     code,
   });
 }
+
+/**
+ * Exports ANY non-dark manufactured robot whose `screenEnabled === true` as a self-contained,
+ * zero-dependency, offline-ready RTL Arabic HTML5 Interactive Screen App (`.html`) that opens
+ * with ONE tap on iPhone, iPad, Android, Windows, macOS, and Linux (`0.00 SAR`, zero secrets).
+ *
+ * Strictly refuses export (`409`) when `screenEnabled === false` (`HEADLESS_NO_SCREEN`),
+ * honoring the Owner's directive: if wanted as a screen it activates as a screen; if not, it stays screenless.
+ */
+export function exportPortableRobotScreenCapsule(db, robotId, actor, { env = process.env } = {}) {
+  ensurePortableIntuitiveRobotSchema(db);
+  requireAuthorizedOwnerOrCommander(actor);
+  assertGlobalKillSwitchOpen(db);
+
+  const { robot, genome, constitution, assignment, darkContainment } = loadRobotCard(db, robotId, { env });
+  if (darkContainment.isDarkContained) {
+    throw new DomainError('Dark-contained robots cannot be exported outside Intelligence World containment', 403);
+  }
+  const screenState = getRobotScreenMode(db, robot.id);
+  if (!screenState.screenEnabled) {
+    throw new DomainError(
+      'وضع الشاشة غير مفعّل لهذا الروبوت (يعمل حالياً كمحرك خفيف بدون شاشة) — فعّل خيار «تفعيل كشاشة» أولاً.',
+      409,
+    );
+  }
+
+  const manifestCore = buildPortableManifestCore(robot, genome, constitution, assignment, screenState);
+  const manifestSha256 = createHash('sha256').update(JSON.stringify(manifestCore)).digest('hex');
+  const safeSlug =
+    String(robot.slug || robot.id)
+      .replace(/[^a-zA-Z0-9._-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 64) || 'agent';
+  const fileName = `jenan-robot-screen-${safeSlug}.html`;
+  const safeTitle = escapeHtmlText(`${robot.name} — شاشة الروبوت المحمولة`);
+
+  const html = `<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<title>${safeTitle}</title>
+<style>
+:root{font-family:system-ui,-apple-system,Tahoma,Arial,sans-serif;background:#07131f;color:#ecf8fd;color-scheme:dark}
+*{box-sizing:border-box}body{max-width:780px;margin:0 auto;padding:16px}
+.card{background:#0c2336;border:1px solid #26516b;border-radius:14px;padding:14px;margin-bottom:12px}
+h1{font-size:20px;margin:0 0 6px}h2{font-size:16px;margin:0 0 10px;color:#8be9d2}
+.muted{color:#9ec0d1;font-size:13px}.badge{display:inline-block;background:#114b5f;border:1px solid #2d7d9a;border-radius:999px;padding:3px 10px;font-size:12px;margin:2px}
+input,textarea,button{width:100%;font:inherit;border-radius:10px;border:1px solid #35637e;padding:10px;background:#102f45;color:#eefbff;margin-top:8px}
+textarea{min-height:84px}button{background:#12738d;font-weight:600;cursor:pointer}button:hover{background:#178eae}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1;min-width:160px}
+pre{white-space:pre-wrap;word-break:break-word;background:#071724;border:1px solid #1d4258;border-radius:10px;padding:10px;font-size:12px;margin-top:10px}
+.err{color:#ff8a8a;font-weight:700}
+</style>
+</head>
+<body>
+<div class="card">
+  <h1 id="rName">—</h1>
+  <div id="rMeta" class="muted"></div>
+  <div id="rBadges" style="margin-top:8px"></div>
+</div>
+<div class="card">
+  <h2>1) توجيه وتنفيذ مهمة فورية ببديهة استباقية (0.00 ريال)</h2>
+  <input id="entityInput" placeholder="الجهة / القسم / المشروع المستهدف">
+  <textarea id="directiveInput" placeholder="اكتب المهمة المطلوبة للروبوت..."></textarea>
+  <div class="row">
+    <button id="runBtn" type="button">تنفيذ المهمة فوراً</button>
+    <button id="downloadReportBtn" type="button">حفظ التقرير (JSON)</button>
+  </div>
+  <pre id="missionOut" class="muted">جاهز لتنفيذ المهام محلياً على هذا الجهاز (جوال / آيباد / كمبيوتر) بدون إنترنت وبصفر تكلفة.</pre>
+</div>
+<div class="card">
+  <h2>2) فحص ملفات أو أكواد محلياً على جهازك (بدون رفع لأي خادم)</h2>
+  <input id="filesInput" type="file" multiple>
+  <pre id="auditOut" class="muted">اختر ملفاً أو عدة ملفات من جهازك لفحص الثغرات وجودة الكود محلياً.</pre>
+</div>
+<script>
+const MANIFEST = Object.freeze(${safeEmbedJson(manifestCore)});
+const EXPECTED_SEAL_SHA256 = ${JSON.stringify(manifestSha256)};
+
+function sha256Hex(str) {
+  const bytes = new TextEncoder().encode(str);
+  const K = [
+    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+  ];
+  let h0=0x6a09e667,h1=0xbb67ae85,h2=0x3c6ef372,h3=0xa54ff53a,h4=0x510e527f,h5=0x9b05688c,h6=0x1f83d9ab,h7=0x5be0cd19;
+  const l = bytes.length;
+  const bitHi = Math.floor((l * 8) / 0x100000000);
+  const bitLo = (l * 8) >>> 0;
+  const padLen = ((l + 9 + 63) >> 6) << 6;
+  const buf = new Uint8Array(padLen);
+  buf.set(bytes);
+  buf[l] = 0x80;
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(padLen - 8, bitHi, false);
+  dv.setUint32(padLen - 4, bitLo, false);
+  const w = new Uint32Array(64);
+  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+  for (let off = 0; off < padLen; off += 64) {
+    for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4, false);
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i-15],7) ^ rotr(w[i-15],18) ^ (w[i-15] >>> 3);
+      const s1 = rotr(w[i-2],17) ^ rotr(w[i-2],19) ^ (w[i-2] >>> 10);
+      w[i] = (w[i-16] + s0 + w[i-7] + s1) >>> 0;
+    }
+    let a=h0,b=h1,c=h2,d=h3,e=h4,f=h5,g=h6,h=h7;
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(e,6) ^ rotr(e,11) ^ rotr(e,25);
+      const ch = (e & f) ^ ((~e) & g);
+      const t1 = (h + S1 + ch + K[i] + w[i]) >>> 0;
+      const S0 = rotr(a,2) ^ rotr(a,13) ^ rotr(a,22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (S0 + maj) >>> 0;
+      h=g; g=f; f=e; e=(d + t1) >>> 0; d=c; c=b; b=a; a=(t1 + t2) >>> 0;
+    }
+    h0=(h0+a)>>>0; h1=(h1+b)>>>0; h2=(h2+c)>>>0; h3=(h3+d)>>>0;
+    h4=(h4+e)>>>0; h5=(h5+f)>>>0; h6=(h6+g)>>>0; h7=(h7+h)>>>0;
+  }
+  return [h0,h1,h2,h3,h4,h5,h6,h7].map(x => x.toString(16).padStart(8,'0')).join('');
+}
+
+const $ = (id) => document.getElementById(id);
+let lastReport = null;
+
+(function boot() {
+  const actualSeal = sha256Hex(JSON.stringify(MANIFEST));
+  if (actualSeal !== EXPECTED_SEAL_SHA256) {
+    document.body.textContent = '';
+    const p = document.createElement('p');
+    p.className = 'err';
+    p.textContent = 'فشل التحقق من الختم الأمني للروبوت (SHA-256) — تم إيقاف التشغيل لحمايتك.';
+    document.body.appendChild(p);
+    throw new Error('Capsule integrity seal mismatch');
+  }
+  $('rName').textContent = MANIFEST.robot.name;
+  $('rMeta').textContent = 'العالم: ' + MANIFEST.robot.world + ' • التخصص: ' + MANIFEST.robot.specialization + ' • الجيل: #' + MANIFEST.genome.generation + ' • القدرات: ' + MANIFEST.genome.totalGenesCount + ' • التكلفة: 0.00 ريال';
+  $('entityInput').value = MANIFEST.targetAssignment.targetEntity || '';
+  const badges = $('rBadges');
+  const items = ['ختم النزاهة سليم ✓', 'يعمل بدون إنترنت ✓', '0.00 ريال ✓'].concat((MANIFEST.genome.traits || []).map(t => t.labelAr || t.key).filter(Boolean));
+  items.forEach(txt => {
+    const sp = document.createElement('span');
+    sp.className = 'badge';
+    sp.textContent = txt;
+    badges.appendChild(sp);
+  });
+})();
+
+$('runBtn').onclick = () => {
+  const directive = ($('directiveInput').value || '').trim();
+  const entity = ($('entityInput').value || '').trim() || MANIFEST.targetAssignment.targetEntity;
+  if (!directive) { $('missionOut').textContent = 'اكتب المهمة المطلوبة أولاً.'; return; }
+  const out = {
+    executedAt: new Date().toISOString(),
+    robot: MANIFEST.robot,
+    targetEntity: entity,
+    directive,
+    costSar: '0.00',
+    proactiveIntuitionSteps: [
+      '1. البديهة الاستباقية: تثبيت حدود المهمة لصالح (' + entity + ') والتحقق من الختم الأمني.',
+      '2. الفحص الوقائي: مطابقة الدستور (' + MANIFEST.constitution.policyTier + ') وحماية الخصوصية محلياً.',
+      '3. خطة التنفيذ المباشر بتخصص (' + MANIFEST.robot.specialization + '): تجزئة الهدف وتنفيذه بأخف استهلاك.',
+      '4. التدقيق الذاتي والمبادرة التالية: توثيق المخرج ببصمة SHA-256 جاهزة للحفظ والمشاركة.'
+    ]
+  };
+  out.outputSha256 = sha256Hex(JSON.stringify(out));
+  lastReport = out;
+  $('missionOut').textContent = JSON.stringify(out, null, 2);
+};
+
+$('downloadReportBtn').onclick = () => {
+  if (!lastReport) { $('missionOut').textContent = 'نفّذ مهمة أولاً لحفظ تقريرها.'; return; }
+  const blob = new Blob([JSON.stringify(lastReport, null, 2)], { type: 'application/json' });
+  const u = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = u;
+  a.download = 'jenan-report-' + Date.now() + '.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(u);
+};
+
+$('filesInput').onchange = async (ev) => {
+  const files = Array.from(ev.target.files || []).slice(0, 50);
+  if (!files.length) return;
+  const rules = [
+    { id: 'SEC_PRIVATE_KEY', sev: 'CRITICAL', re: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/ },
+    { id: 'SEC_UNSAFE_RAW_SQL', sev: 'HIGH', re: /\\$(?:queryRawUnsafe|executeRawUnsafe)\\s*\\(/ },
+    { id: 'SEC_DANGEROUS_HTML', sev: 'HIGH', re: /\\bdangerouslySetInnerHTML\\b/ },
+    { id: 'UI_INLINE_STYLE', sev: 'MEDIUM', re: /\\bstyle\\s*=\\s*\\{\\{/ }
+  ];
+  let totalLines = 0;
+  const findings = [];
+  for (const f of files) {
+    if (f.size > 512 * 1024) continue;
+    const text = await f.text();
+    const lines = text.split('\\n');
+    totalLines += lines.length;
+    for (let i = 0; i < lines.length; i++) {
+      const ln = lines[i];
+      if (!ln || ln.trim().startsWith('//')) continue;
+      for (const r of rules) {
+        if (r.re.test(ln) && findings.length < 50) {
+          findings.push({ severity: r.sev, rule: r.id, file: f.name, line: i + 1 });
+        }
+      }
+    }
+  }
+  const summary = { filesInspected: files.length, totalLines, findingsCount: findings.length, findings };
+  lastReport = summary;
+  $('auditOut').textContent = JSON.stringify(summary, null, 2);
+};
+</script>
+</body>
+</html>`;
+
+  return Object.freeze({
+    fileName,
+    contentType: 'text/html; charset=utf-8',
+    byteLength: Buffer.byteLength(html, 'utf8'),
+    manifestSha256,
+    manifest: manifestCore,
+    html,
+  });
+}
+

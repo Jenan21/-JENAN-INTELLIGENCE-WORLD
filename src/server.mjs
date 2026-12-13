@@ -291,6 +291,9 @@ import {
   dispatchIntuitiveRobotMission,
   listIntuitiveRobotMissions,
   exportPortableRobotCapsule,
+  exportPortableRobotScreenCapsule,
+  setRobotScreenMode,
+  listRobotScreenModes,
 } from './workers/portable-intuitive-robot-runner.mjs';
 import {createControlAuthority} from './security/control-authority.mjs';
 import {openImmunityStore} from './security/immunity-store.mjs';
@@ -1553,6 +1556,16 @@ export function createServer(options = {}) {
           const actor = resolvePortalActor(b);
           return send(res, 200, exportPortableRobotCapsule(db, b?.robotId, actor, { env: ownerPasswordEnv }));
         }
+        if (req.method === 'POST' && sub === '/api/v1/factory/robots/screen-mode') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 200, setRobotScreenMode(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/factory/robots/portable-screen') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 200, exportPortableRobotScreenCapsule(db, b?.robotId, actor, { env: ownerPasswordEnv }));
+        }
 
         // Sovereign Dark-Genome Production & Hybridization Forge (Defensive + Fail-Closed Containment)
         if (req.method === 'GET' && sub === '/api/v1/factory/dark-genomes/catalog') {
@@ -2244,6 +2257,7 @@ export function createServer(options = {}) {
           composedRobots: listComposedRobots(db, { limit: 100 }),
           allFactoryRobots: listFactoryRobots(db, { limit: 150 }),
           intuitiveMissions: listIntuitiveRobotMissions(db, { limit: 25 }),
+          screenModes: listRobotScreenModes(db),
         });
       }
       if (req.method === 'GET' && path === '/api/admin/robots/portable-capsule') {
@@ -2260,6 +2274,23 @@ export function createServer(options = {}) {
           'x-frame-options': 'DENY',
         });
         res.end(cap.code);
+        return;
+      }
+      if (req.method === 'GET' && path === '/api/admin/robots/portable-screen') {
+        const localOwner = { id: expectedOwnerUserId || 'owner', role: 'SUPER_ADMIN' };
+        const robotId = url.searchParams.get('robotId') || '';
+        const cap = exportPortableRobotScreenCapsule(db, robotId, localOwner, { env: ownerPasswordEnv });
+        res.writeHead(200, {
+          'content-type': cap.contentType,
+          'content-length': cap.byteLength,
+          'content-disposition': `attachment; filename="${cap.fileName}"`,
+          'content-security-policy': "default-src 'none'; sandbox",
+          'cache-control': 'private, no-store',
+          'x-content-type-options': 'nosniff',
+          'referrer-policy': 'no-referrer',
+          'x-frame-options': 'DENY',
+        });
+        res.end(cap.html);
         return;
       }
       if (req.method === 'GET' && path === '/api/admin/crypto-corps') {
@@ -2439,7 +2470,17 @@ export function createServer(options = {}) {
           return send(res, 201, registerCustomGene(db, b, localOwner));
         }
         if (path === '/api/admin/genomes/manufacture') {
-          return send(res, 201, manufactureCustomRobot(db, b, localOwner, { env: ownerPasswordEnv }));
+          const out = manufactureCustomRobot(db, b, localOwner, { env: ownerPasswordEnv });
+          if (typeof b?.screenEnabled === 'boolean') {
+            const screen = setRobotScreenMode(
+              db,
+              { robotId: out.robot.id, screenEnabled: b.screenEnabled },
+              localOwner,
+              { env: ownerPasswordEnv },
+            );
+            return send(res, 201, { ...out, screen });
+          }
+          return send(res, 201, out);
         }
         if (path === '/api/admin/genomes/hybrid-robot') {
           return send(res, 201, manufactureHybridRobot(db, b, localOwner, { env: ownerPasswordEnv }));
@@ -2449,6 +2490,9 @@ export function createServer(options = {}) {
         }
         if (path === '/api/admin/robots/assign-target') {
           return send(res, 201, assignRobotToTargetEntity(db, b, localOwner, { env: ownerPasswordEnv }));
+        }
+        if (path === '/api/admin/robots/screen-mode') {
+          return send(res, 200, setRobotScreenMode(db, b, localOwner, { env: ownerPasswordEnv }));
         }
         if (path === '/api/admin/robots/dispatch-intuitive') {
           const out = await dispatchIntuitiveRobotMission(db, b, localOwner, {

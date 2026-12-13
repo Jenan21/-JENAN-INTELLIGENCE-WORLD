@@ -20,7 +20,10 @@ import {
   classifyIntuitiveIntent,
   dispatchIntuitiveRobotMission,
   exportPortableRobotCapsule,
+  exportPortableRobotScreenCapsule,
+  getRobotScreenMode,
   listIntuitiveRobotMissions,
+  setRobotScreenMode,
 } from '../src/workers/portable-intuitive-robot-runner.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -460,17 +463,66 @@ test('HTTP Admin & Portal APIs dispatch proactive intuitive missions, download p
     const portalCap = await portalCapRes.json();
     assert.equal(portalCap.manifest.robot.id, mfg.robot.id);
 
-    // Verify GET /api/admin/genomes includes intuitiveMissions and allFactoryRobots
+    // Screen export MUST fail with 409 while robot is in default HEADLESS_NO_SCREEN mode
+    const blockedScreenRes = await fetch(
+      `${base}/api/admin/robots/portable-screen?robotId=${encodeURIComponent(mfg.robot.id)}`,
+      { headers: { cookie } },
+    );
+    assert.equal(blockedScreenRes.status, 409);
+
+    // Enable Interactive Screen Mode via POST /api/admin/robots/screen-mode
+    const toggleOnRes = await fetch(`${base}/api/admin/robots/screen-mode`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: base, cookie },
+      body: JSON.stringify({ robotId: mfg.robot.id, screenEnabled: true }),
+    });
+    assert.equal(toggleOnRes.status, 200);
+    const toggleOnBody = await toggleOnRes.json();
+    assert.equal(toggleOnBody.screenEnabled, true);
+    assert.equal(toggleOnBody.mode, 'INTERACTIVE_SCREEN');
+
+    // Now download Mobile/iPad/Desktop HTML Screen App
+    const screenRes = await fetch(
+      `${base}/api/admin/robots/portable-screen?robotId=${encodeURIComponent(mfg.robot.id)}`,
+      { headers: { cookie } },
+    );
+    assert.equal(screenRes.status, 200);
+    assert.match(screenRes.headers.get('content-disposition') || '', /attachment; filename="jenan-robot-screen-.*\.html"/);
+    assert.equal(screenRes.headers.get('content-security-policy'), "default-src 'none'; sandbox");
+    assert.equal(screenRes.headers.get('x-content-type-options'), 'nosniff');
+    const screenHtml = await screenRes.text();
+    assert.ok(screenHtml.includes('<!doctype html>'));
+    assert.ok(screenHtml.includes('apple-mobile-web-app-capable'));
+    assert.ok(!screenHtml.includes(ownerSecret));
+    assert.ok(!screenHtml.includes(portalSecret));
+
+    // Turn Screen Mode back OFF -> portable-screen immediately refuses with 409 again
+    const toggleOffRes = await fetch(`${base}/api/admin/robots/screen-mode`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: base, cookie },
+      body: JSON.stringify({ robotId: mfg.robot.id, screenEnabled: false }),
+    });
+    assert.equal(toggleOffRes.status, 200);
+    const blockedAgainRes = await fetch(
+      `${base}/api/admin/robots/portable-screen?robotId=${encodeURIComponent(mfg.robot.id)}`,
+      { headers: { cookie } },
+    );
+    assert.equal(blockedAgainRes.status, 409);
+
+    // Verify GET /api/admin/genomes includes intuitiveMissions, allFactoryRobots, and screenModes
     const genomesRes = await fetch(`${base}/api/admin/genomes`, { headers: { cookie } });
     assert.equal(genomesRes.status, 200);
     const genomesData = await genomesRes.json();
     assert.equal(genomesData.intuitiveMissions.length, 1);
     assert.ok(genomesData.allFactoryRobots.length >= 1);
+    assert.ok(Array.isArray(genomesData.screenModes));
 
     // Verify public/index.html contains the new controls and uses safe DOM APIs
     const html = readFileSync(join(ROOT, 'public/index.html'), 'utf8');
     assert.ok(html.includes('id="intuitiveDispatchForm"'));
     assert.ok(html.includes('id="downloadPortableRobotBtn"'));
+    assert.ok(html.includes('id="downloadPortableScreenBtn"'));
+    assert.ok(html.includes('id="applyScreenModeBtn"'));
     assert.ok(html.includes('id="intuitiveMissionsRows"'));
   } finally {
     await new Promise((res) => server.close(res));
@@ -478,3 +530,58 @@ test('HTTP Admin & Portal APIs dispatch proactive intuitive missions, download p
     rmSync(tmpStorage, { recursive: true, force: true });
   }
 });
+
+test('Optional Robot Screen Mode strictly enforces Owner choice (HEADLESS_NO_SCREEN vs INTERACTIVE_SCREEN), Dark-Containment ban, and Global Kill-Switch', () => {
+  const db = openStore(':memory:');
+  try {
+    initializePrivateFactoryStore(db);
+    const custom = manufactureCustomRobot(
+      db,
+      {
+        name: 'روبوت اختيار الشاشة',
+        world: 'map',
+        specialization: 'mobile-and-headless-specialist',
+        traits: ['مرونة العرض', 'بديهة استباقية'],
+      },
+      OWNER,
+    );
+    const rid = custom.robot.id;
+
+    // Default is HEADLESS_NO_SCREEN (screenEnabled: false)
+    assert.equal(getRobotScreenMode(db, rid).screenEnabled, false);
+    assert.equal(getRobotScreenMode(db, rid).mode, 'HEADLESS_NO_SCREEN');
+    assert.throws(() => exportPortableRobotScreenCapsule(db, rid, OWNER), /وضع الشاشة غير مفعّل/);
+
+    // Enabling screen mode activates mobile/iPad/desktop HTML screen capsule (< 25 KiB, zero innerHTML)
+    const enabled = setRobotScreenMode(db, { robotId: rid, screenEnabled: true }, OWNER);
+    assert.equal(enabled.screenEnabled, true);
+    const screenCap = exportPortableRobotScreenCapsule(db, rid, OWNER);
+    assert.ok(screenCap.byteLength < 25_600);
+    assert.ok(!screenCap.html.includes('innerHTML'));
+    assert.ok(screenCap.html.includes(screenCap.manifestSha256));
+
+    // Global Kill-Switch blocks screen export & screen toggling
+    setGlobalOrPoolKillSwitch(db, { scope: 'GLOBAL', engaged: true, reason: 'إيقاف طارئ' }, OWNER);
+    assert.throws(() => exportPortableRobotScreenCapsule(db, rid, OWNER), /Global kill-switch engaged/);
+    assert.throws(
+      () => setRobotScreenMode(db, { robotId: rid, screenEnabled: false }, OWNER),
+      /Global kill-switch engaged/,
+    );
+    setGlobalOrPoolKillSwitch(db, { scope: 'GLOBAL', engaged: false, reason: 'استئناف' }, OWNER);
+
+    // Dark-contained robots can NEVER enable screen mode
+    seedDarkGenePool(db, OWNER);
+    const dark = manufactureDarkGenomeRobot(
+      db,
+      { lineageKey: getDarkGenomeCatalog().lineages[0].lineageKey, name: 'روبوت دفاعي محجوز' },
+      OWNER,
+    );
+    assert.throws(
+      () => setRobotScreenMode(db, { robotId: dark.robot.id, screenEnabled: true }, OWNER),
+      /cannot activate portable interactive screens/,
+    );
+  } finally {
+    db.close();
+  }
+});
+

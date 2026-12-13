@@ -286,6 +286,12 @@ import {
   decideAdminRecommendation,
 } from './swarms/robot-command-hierarchy.mjs';
 import { createSentinel24x7Controller } from './workers/sentinel-24x7-scheduler.mjs';
+import {
+  assignRobotToTargetEntity,
+  dispatchIntuitiveRobotMission,
+  listIntuitiveRobotMissions,
+  exportPortableRobotCapsule,
+} from './workers/portable-intuitive-robot-runner.mjs';
 import {createControlAuthority} from './security/control-authority.mjs';
 import {openImmunityStore} from './security/immunity-store.mjs';
 import {createWorldGatewayAdmission} from './security/gateway-admission.mjs';
@@ -1524,6 +1530,29 @@ export function createServer(options = {}) {
           const actor = resolvePortalActor(b);
           return send(res, 201, manufactureHybridRobot(db, b, actor, { env: ownerPasswordEnv }));
         }
+        if (req.method === 'GET' && sub === '/api/v1/factory/robots/intuitive-missions') {
+          const limit = Number(url.searchParams.get('limit') || 25);
+          return send(res, 200, { items: listIntuitiveRobotMissions(db, { limit }) });
+        }
+        if (req.method === 'POST' && sub === '/api/v1/factory/robots/assign-target') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, assignRobotToTargetEntity(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/factory/robots/dispatch-intuitive') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          const out = await dispatchIntuitiveRobotMission(db, b, actor, {
+            env: ownerPasswordEnv,
+            ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}),
+          });
+          return send(res, 201, out);
+        }
+        if (req.method === 'POST' && sub === '/api/v1/factory/robots/portable-capsule') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 200, exportPortableRobotCapsule(db, b?.robotId, actor, { env: ownerPasswordEnv }));
+        }
 
         // Sovereign Dark-Genome Production & Hybridization Forge (Defensive + Fail-Closed Containment)
         if (req.method === 'GET' && sub === '/api/v1/factory/dark-genomes/catalog') {
@@ -2213,7 +2242,25 @@ export function createServer(options = {}) {
           customGenes: listAvailableGenes(db, { includeCatalog: false, includeCustom: true, limit: 200 }).items,
           catalogGenesSample: listAvailableGenes(db, { includeCatalog: true, includeCustom: false, limit: 100 }).items,
           composedRobots: listComposedRobots(db, { limit: 100 }),
+          allFactoryRobots: listFactoryRobots(db, { limit: 150 }),
+          intuitiveMissions: listIntuitiveRobotMissions(db, { limit: 25 }),
         });
+      }
+      if (req.method === 'GET' && path === '/api/admin/robots/portable-capsule') {
+        const localOwner = { id: expectedOwnerUserId || 'owner', role: 'SUPER_ADMIN' };
+        const robotId = url.searchParams.get('robotId') || '';
+        const cap = exportPortableRobotCapsule(db, robotId, localOwner, { env: ownerPasswordEnv });
+        res.writeHead(200, {
+          'content-type': cap.contentType,
+          'content-length': cap.byteLength,
+          'content-disposition': `attachment; filename="${cap.fileName}"`,
+          'cache-control': 'private, no-store',
+          'x-content-type-options': 'nosniff',
+          'referrer-policy': 'no-referrer',
+          'x-frame-options': 'DENY',
+        });
+        res.end(cap.code);
+        return;
       }
       if (req.method === 'GET' && path === '/api/admin/crypto-corps') {
         return send(res, 200, {
@@ -2399,6 +2446,16 @@ export function createServer(options = {}) {
         }
         if (path === '/api/admin/genomes/upgrade') {
           return send(res, 200, upgradeRobotGenome(db, b, localOwner, { env: ownerPasswordEnv }));
+        }
+        if (path === '/api/admin/robots/assign-target') {
+          return send(res, 201, assignRobotToTargetEntity(db, b, localOwner, { env: ownerPasswordEnv }));
+        }
+        if (path === '/api/admin/robots/dispatch-intuitive') {
+          const out = await dispatchIntuitiveRobotMission(db, b, localOwner, {
+            env: ownerPasswordEnv,
+            ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}),
+          });
+          return send(res, 201, out);
         }
         if (path === '/api/admin/swarms/mission') {
           const missionRes = await executeSovereignSwarmMission(db, b, localOwner, {

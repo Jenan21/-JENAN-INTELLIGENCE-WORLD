@@ -101,6 +101,12 @@ import {
   getRobotEvolutionSummary,
 } from './evolution/robot-evolution-and-rd-engine.mjs';
 import {
+  listTopSecretVaultEntries,
+  upsertTopSecretVaultEntry,
+  revealTopSecretVaultEntry,
+  deleteTopSecretVaultEntry,
+} from './security/top-secret-vault.mjs';
+import {
   createVersionedKnowledge,
   createKnowledgeVersion,
   reviewKnowledgeVersion,
@@ -2260,6 +2266,10 @@ export function createServer(options = {}) {
           screenModes: listRobotScreenModes(db),
         });
       }
+      if (req.method === 'GET' && path === '/api/admin/top-secret-vault') {
+        const actor = expectedOwnerUserId || 'owner';
+        return send(res, 200, listTopSecretVaultEntries(db, actor, { env: ownerPasswordEnv }));
+      }
       if (req.method === 'GET' && path === '/api/admin/robots/portable-capsule') {
         const localOwner = { id: expectedOwnerUserId || 'owner', role: 'SUPER_ADMIN' };
         const robotId = url.searchParams.get('robotId') || '';
@@ -2493,6 +2503,18 @@ export function createServer(options = {}) {
         }
         if (path === '/api/admin/robots/screen-mode') {
           return send(res, 200, setRobotScreenMode(db, b, localOwner, { env: ownerPasswordEnv }));
+        }
+        if (path === '/api/admin/top-secret-vault') {
+          const actor = expectedOwnerUserId || 'owner';
+          return send(res, 201, upsertTopSecretVaultEntry(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (path === '/api/admin/top-secret-vault/reveal') {
+          const actor = expectedOwnerUserId || 'owner';
+          return send(res, 200, revealTopSecretVaultEntry(db, b?.id, actor, { env: ownerPasswordEnv }));
+        }
+        if (path === '/api/admin/top-secret-vault/delete') {
+          const actor = expectedOwnerUserId || 'owner';
+          return send(res, 200, deleteTopSecretVaultEntry(db, b?.id, actor));
         }
         if (path === '/api/admin/robots/dispatch-intuitive') {
           const out = await dispatchIntuitiveRobotMission(db, b, localOwner, {

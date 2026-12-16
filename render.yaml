@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: jenan-intelligence-world
+    runtime: node
+    plan: free
+    buildCommand: npm install --omit=dev
+    startCommand: node src/server.mjs
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: HOST
+        value: "0.0.0.0"
+      - key: JENAN_VAULT_MASTER_KEY
+        generateValue: true
+      - key: JENAN_PORTAL_BRIDGE_SECRET
+        generateValue: true
+      - key: JENAN_SESSION_SECRET
+        generateValue: true

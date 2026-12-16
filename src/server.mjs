@@ -2570,10 +2570,12 @@ export function createServer(options = {}) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const host = process.env.JENAN_BIND_HOST ?? '127.0.0.1';
-  if (!['127.0.0.1','::1'].includes(host)) throw Error('This prototype only permits loopback binding');
-  const port = Number(process.env.JENAN_PORT ?? 4317);
+  const allowCloudBind = process.env.JENAN_ALLOW_CLOUD_BIND === '1';
+  const host = process.env.JENAN_BIND_HOST ?? (allowCloudBind ? '0.0.0.0' : '127.0.0.1');
+  const allowedHosts = allowCloudBind ? ['127.0.0.1', '::1', '0.0.0.0'] : ['127.0.0.1', '::1'];
+  if (!allowedHosts.includes(host)) throw Error('This prototype only permits loopback binding');
+  const port = Number(process.env.PORT ?? process.env.JENAN_PORT ?? 4317);
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('Invalid local port');
   const { server } = createServer();
-  server.listen(port, host, () => console.log(`JENAN INTELLIGENCE WORLD — private local dashboard at http://${host}:${port}`));
+  server.listen(port, host, () => console.log(`JENAN INTELLIGENCE WORLD — listening at http://${host}:${port}`));
 }

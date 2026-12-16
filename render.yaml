@@ -4,7 +4,7 @@ services:
     runtime: node
     plan: free
     buildCommand: npm install --omit=dev
-    startCommand: sh -c 'mkdir -p ./data && JENAN_WORLD_TOKENS_JSON="{\"business\":\"$JENAN_WORLD_TOKEN_BUSINESS\"}" node src/server.mjs'
+    startCommand: sh -c 'mkdir -p /tmp/jenan-data && JENAN_WORLD_TOKENS_JSON="{\"business\":\"$JENAN_WORLD_TOKEN_BUSINESS\"}" node src/server.mjs'
     healthCheckPath: /healthz
     envVars:
       - key: NODE_VERSION
@@ -16,9 +16,9 @@ services:
       - key: JENAN_BIND_HOST
         value: "0.0.0.0"
       - key: JENAN_DB_PATH
-        value: ./data/jenan-intelligence.sqlite
+        value: /tmp/jenan-data/jenan-intelligence.sqlite
       - key: JENAN_IMMUNITY_DB_PATH
-        value: ./data/jenan-immunity.sqlite
+        value: /tmp/jenan-data/jenan-immunity.sqlite
       - key: JENAN_OWNER_SECRET
         generateValue: true
       - key: JENAN_REVIEWER_SECRET

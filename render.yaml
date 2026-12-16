@@ -4,7 +4,7 @@ services:
     runtime: node
     plan: free
     buildCommand: npm install --omit=dev
-    startCommand: sh -c 'mkdir -p /tmp/jenan-data && JENAN_WORLD_TOKENS_JSON="{\"business\":\"$JENAN_WORLD_TOKEN_BUSINESS\"}" node src/server.mjs'
+    startCommand: node scripts/render-start.mjs
     healthCheckPath: /healthz
     envVars:
       - key: NODE_VERSION

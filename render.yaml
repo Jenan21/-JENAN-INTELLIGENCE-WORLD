@@ -11,7 +11,9 @@ services:
         value: "22"
       - key: NODE_ENV
         value: production
-      - key: HOST
+      - key: JENAN_ALLOW_CLOUD_BIND
+        value: "1"
+      - key: JENAN_BIND_HOST
         value: "0.0.0.0"
       - key: JENAN_DB_PATH
         value: ./data/jenan-intelligence.sqlite

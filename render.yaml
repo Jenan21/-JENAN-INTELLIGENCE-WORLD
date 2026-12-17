@@ -31,3 +31,11 @@ services:
         generateValue: true
       - key: JENAN_SESSION_SECRET
         generateValue: true
+      # Durable state + zero-cost auto-provisioning (see docs/DURABLE_STATE_AND_OPERATIONAL_READINESS_AR.md).
+      # The disk of a free web service is ephemeral; sealed snapshots are parked on the JENAN PRO portal.
+      - key: JENAN_STATE_VAULT_URL
+        value: https://jenanpro.sa
+      - key: JENAN_AUTO_PROVISION
+        value: "1"
+      - key: JENAN_SENTINEL_24X7_ENABLED
+        value: "1"

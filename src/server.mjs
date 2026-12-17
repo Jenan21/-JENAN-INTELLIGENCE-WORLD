@@ -307,6 +307,9 @@ import {createWorldGatewayAdmission} from './security/gateway-admission.mjs';
 import {createOwnerPasswordVault} from './security/owner-password-vault.mjs';
 import {EnvelopeError} from './security/crypto-envelope.mjs';
 import {assertApiPreparationLock, prelaunchReadiness, PrelaunchLockedError} from './readiness/prelaunch.mjs';
+import {evaluateOperationalReadiness} from './readiness/operational-readiness.mjs';
+import {bootstrapIntelligenceCenter, autoProvisionEnabled} from './bootstrap/auto-provision.mjs';
+import {attachDurableState} from './persistence/durable-state.mjs';
 
 const MAX_BODY = 120_000;
 const BASE = new URL('../public/index.html', import.meta.url);
@@ -546,16 +549,32 @@ export function createServer(options = {}) {
     const timeframe = searchParams.get('timeframe') || '5m';
     return getExchangeSimSnapshot(db, { accountId, symbol, timeframe });
   };
+  // While the explicit preparation lock is on, the frozen label stands. Otherwise readiness is measured from evidence
+  // (see readiness/operational-readiness.mjs); it is cached briefly so health probes stay cheap.
+  let readinessCache = null;
+  const currentReadiness = () => {
+    if (enforcePrelaunchLock) return prelaunchReadiness();
+    if (readinessCache && Date.now() - readinessCache.at < 20_000) return readinessCache.value;
+    const value = evaluateOperationalReadiness(db, {
+      env: ownerPasswordEnv,
+      securityDb,
+      immunityEnforced: Boolean(worldGateway),
+      portalBridgeConfigured: Boolean(portalKey),
+    });
+    readinessCache = { at: Date.now(), value };
+    return value;
+  };
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');
       const path = url.pathname;
       if (req.method === 'GET' && path === '/healthz') {
+        const readiness = currentReadiness();
         return send(res, 200, {
           status: 'ok',
           service: 'jenan-sovereign-intelligence-core',
           sovereignRelease: '3.0.0-complete-intelligence-world',
-          phase: prelaunchReadiness().phase,
+          phase: readiness.phase,
           prelaunchLock: enforcePrelaunchLock,
           immunityEnforced: Boolean(worldGateway),
           observedAt: new Date().toISOString(),
@@ -697,7 +716,7 @@ export function createServer(options = {}) {
           overview: getOverview(db), recentOrders, recentExperiments,
           immunity: immuneSummary,
           factory: privateFactorySnapshot(db, { securityDb }),
-          readiness: prelaunchReadiness(),
+          readiness: currentReadiness(),
           pilotTrio,
           creativeStudio,
           academyClassifications,
@@ -2199,7 +2218,7 @@ export function createServer(options = {}) {
       if (disableLegacyOwnerAuth) return send(res, 404, { error: 'Route unavailable' });
       if (!ownerRoute(req, res, db)) return;
       if (req.method === 'GET' && path === '/api/admin/navigation') return send(res, 200, { businessAdminUrl });
-      if (req.method === 'GET' && path === '/api/admin/readiness') return send(res, 200, prelaunchReadiness());
+      if (req.method === 'GET' && path === '/api/admin/readiness') return send(res, 200, currentReadiness());
       if (req.method === 'GET' && path === '/api/admin/factory') return send(res, 200, privateFactorySnapshot(db, { securityDb }));
       if (req.method === 'GET' && path === '/api/admin/pilot-trio') return send(res, 200, getPilotTrioOverview(db, { env: modelEnv }));
       if (req.method === 'GET' && path === '/api/admin/academy/classifications') return send(res, 200, listAcademyClassifications(db));
@@ -2576,6 +2595,34 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (!allowedHosts.includes(host)) throw Error('This prototype only permits loopback binding');
   const port = Number(process.env.PORT ?? process.env.JENAN_PORT ?? 4317);
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('Invalid local port');
-  const { server } = createServer();
+  const { server, db, securityDb } = createServer();
+  if (autoProvisionEnabled(process.env)) {
+    try {
+      const boot = bootstrapIntelligenceCenter(db, { env: process.env });
+      console.log(`JENAN auto-provision: ${boot.newlyManufactured} robot candidate(s) created, ${boot.robotsAfter} total, cost ${boot.productionCostSar} SAR`);
+    } catch (error) {
+      console.error(`JENAN auto-provision failed (${error?.status ?? error?.name ?? 'error'}); the server continues unprovisioned`);
+    }
+  }
+  const durable = attachDurableState({
+    db, securityDb, env: process.env,
+    log: (entry) => console.warn('JENAN durable-state:', JSON.stringify(entry)),
+  });
+  if (durable) {
+    console.log('JENAN durable state: encrypted snapshots enabled');
+    // The first snapshot is taken right away so a brand-new host is protected before its first idle spin-down.
+    void durable.flush();
+    let closing = false;
+    for (const signal of ['SIGTERM', 'SIGINT']) {
+      process.once(signal, async () => {
+        if (closing) return;
+        closing = true;
+        try { await durable.flush(); } catch { /* the previous committed snapshot remains valid */ }
+        durable.stop();
+        server.close(() => process.exit(0));
+        setTimeout(() => process.exit(0), 3000).unref();
+      });
+    }
+  }
   server.listen(port, host, () => console.log(`JENAN INTELLIGENCE WORLD — listening at http://${host}:${port}`));
 }

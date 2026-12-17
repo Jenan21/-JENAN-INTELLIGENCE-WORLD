@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
+import { restoreDurableState } from '../src/persistence/durable-state.mjs';
 
 fs.mkdirSync('/tmp/jenan-data', { recursive: true });
 
@@ -43,7 +44,24 @@ const env = {
         ],
       },
     }),
+  // This host's disk is ephemeral: re-establish the zero-cost base on every boot and keep the 24/7 patrol on.
+  JENAN_AUTO_PROVISION: process.env.JENAN_AUTO_PROVISION ?? '1',
+  JENAN_SENTINEL_24X7_ENABLED: process.env.JENAN_SENTINEL_24X7_ENABLED ?? '1',
 };
 
+// Bring back the last committed encrypted snapshot (if any) BEFORE the server opens its databases.
+// Never fatal: a failed restore leaves the host to start clean and auto-provision the deterministic base.
+const restoreReport = await restoreDurableState({
+  env,
+  log: (report) => console.log('JENAN state restore:', JSON.stringify(report)),
+});
+if (restoreReport.some((item) => item.outcome === 'RESTORED')) {
+  console.log('JENAN state restore: previous encrypted state recovered');
+}
+
 const child = spawn(process.execPath, ['src/server.mjs'], { stdio: 'inherit', env });
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  // Forward so the server can flush its final snapshot before the container stops.
+  process.on(signal, () => child.kill(signal));
+}
 child.on('exit', (code) => process.exit(code ?? 1));

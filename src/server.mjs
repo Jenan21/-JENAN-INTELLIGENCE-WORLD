@@ -2765,6 +2765,9 @@ export function createServer(options = {}) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  process.on('unhandledRejection', (reason) => {
+    console.error('JENAN unhandled rejection (non-fatal):', reason instanceof Error ? reason.message : String(reason));
+  });
   const allowCloudBind = process.env.JENAN_ALLOW_CLOUD_BIND === '1';
   const host = process.env.JENAN_BIND_HOST ?? (allowCloudBind ? '0.0.0.0' : '127.0.0.1');
   const allowedHosts = allowCloudBind ? ['127.0.0.1', '::1', '0.0.0.0'] : ['127.0.0.1', '::1'];

@@ -184,6 +184,13 @@ function resolveBoundedScanPath(requestedPath, { env = process.env, allowedScanR
     return realpathSync(defaultRoot);
   }
   const candidate = resolve(String(requestedPath));
+  const realCandidate = existsSync(candidate) ? realpathSync(candidate) : candidate;
+  const insideAllowed = realAllowedRoots.some(
+    (realRoot) => realCandidate === realRoot || realCandidate.startsWith(realRoot + sep),
+  );
+  if (!insideAllowed) {
+    throw new DomainError('targetRepoPath must reside within configured JENAN audit roots', 403);
+  }
   if (!existsSync(candidate)) {
     throw new DomainError('targetRepoPath does not exist', 404);
   }
@@ -191,14 +198,7 @@ function resolveBoundedScanPath(requestedPath, { env = process.env, allowedScanR
   if (st.isSymbolicLink() || !st.isDirectory()) {
     throw new DomainError('targetRepoPath must be a real directory within configured JENAN audit roots', 403);
   }
-  const realCandidate = realpathSync(candidate);
-  const insideAllowed = realAllowedRoots.some(
-    (realRoot) => realCandidate === realRoot || realCandidate.startsWith(realRoot + sep),
-  );
-  if (!insideAllowed) {
-    throw new DomainError('targetRepoPath must reside within configured JENAN audit roots', 403);
-  }
-  return realCandidate;
+  return realpathSync(candidate);
 }
 
 export function getRobotScreenMode(db, robotId) {

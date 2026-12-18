@@ -326,20 +326,19 @@ export function assignRobotToTargetEntity(db, input, actor, { env = process.env 
 /**
  * Classifies natural-language Arabic/English directive + robot specialization with proactive intuition.
  */
+const INTENT_RULES = Object.freeze([
+  ['SECURITY_AND_MAINTENANCE', /(ثغر|أمن|امن|حماي|فحص|صيان|كود|برمج|مستودع|\bsecurity\b|\baudit|\bbug|\bvuln|\bcsp\b|\bxss\b|\bmaintenance\b|\bsoftware\b)/],
+  ['UI_AND_LANDING_DESIGN', /(واجه|تصميم|هوي|صفح|هبوط|شعار|\bui\b|\bux\b|\bdesign\b|\blanding\b|\bseo\b|\bbrand)/],
+  ['SPATIAL_AND_MAP_INTELLIGENCE', /(خريط|موقع|مكان|مسار|جغراف|إيجار|ايجار|\bmap|\bspatial\b|\bgeo|\broute|\bsite-suitability|\bcatchment|\bcartograph)/],
+  ['MARKETING_AND_ACQUISITION', /(إعلان|اعلان|تسويق|حمل|متابع|استقطاب|جذب|تواصل|\bads?\b|\butm\b|\bmarketing\b|\bsocial\b|\badvertis|\bsales\b|\bgrowth\b|\bacquisition\b)/],
+]);
+
 export function classifyIntuitiveIntent(directiveAr, specialization = '') {
-  const blob = `${directiveAr} ${specialization}`.toLowerCase();
-  if (/(ثغر|أمن|امن|حماي|فحص|صيان|كود|برمج|مستودع|security|audit|bug|vuln|csp|xss)/.test(blob)) {
-    return 'SECURITY_AND_MAINTENANCE';
-  }
-  if (/(واجه|تصميم|هوي|صفح|هبوط|شعار|ui|ux|design|landing|seo)/.test(blob)) {
-    return 'UI_AND_LANDING_DESIGN';
-  }
-  if (/(خريط|موقع|حي|مكان|مسار|جغراف|إيجار|ايجار|map|spatial|geo|route)/.test(blob)) {
-    return 'SPATIAL_AND_MAP_INTELLIGENCE';
-  }
-  if (/(إعلان|اعلان|تسويق|حمل|متابع|استقطاب|ads|utm|marketing|social)/.test(blob)) {
-    return 'MARKETING_AND_ACQUISITION';
-  }
+  // The robot's own specialization decides first (a map robot stays a map robot), then the directive wording.
+  const spec = String(specialization || '').toLowerCase();
+  for (const [domain, rx] of INTENT_RULES) if (spec && rx.test(spec)) return domain;
+  const directive = String(directiveAr || '').toLowerCase();
+  for (const [domain, rx] of INTENT_RULES) if (rx.test(directive)) return domain;
   return 'STRATEGIC_OPERATIONS_AND_EXECUTION';
 }
 

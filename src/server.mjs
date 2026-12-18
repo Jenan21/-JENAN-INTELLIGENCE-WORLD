@@ -318,6 +318,8 @@ import {EnvelopeError} from './security/crypto-envelope.mjs';
 import {assertApiPreparationLock, prelaunchReadiness, PrelaunchLockedError} from './readiness/prelaunch.mjs';
 import {evaluateOperationalReadiness} from './readiness/operational-readiness.mjs';
 import {bootstrapIntelligenceCenter, autoProvisionEnabled} from './bootstrap/auto-provision.mjs';
+import {feedMissionIntoKnowledgeCenter, getKnowledgeCenterFeedSummary} from './knowledge/mission-knowledge-feed.mjs';
+import {manufactureRobotBatch} from './factory/batch-manufacturing.mjs';
 import {attachDurableState} from './persistence/durable-state.mjs';
 
 const MAX_BODY = 120_000;
@@ -1725,7 +1727,17 @@ export function createServer(options = {}) {
             env: ownerPasswordEnv,
             ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}),
           });
-          return send(res, 201, out);
+          const knowledgeFeed = feedMissionIntoKnowledgeCenter(db, { mission: out, input: b, actor, env: ownerPasswordEnv });
+          return send(res, 201, { ...out, knowledgeFeed });
+        }
+        if (req.method === 'POST' && sub === '/api/v1/factory/robots/batch-manufacture') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 201, manufactureRobotBatch(db, b, actor, { env: ownerPasswordEnv }));
+        }
+        if (req.method === 'GET' && sub === '/api/v1/knowledge/feed-summary') {
+          const limit = Number(url.searchParams.get('limit') || 8);
+          return send(res, 200, getKnowledgeCenterFeedSummary(db, { limit }));
         }
         if (req.method === 'POST' && sub === '/api/v1/factory/robots/portable-capsule') {
           const b = await requestBody(req);
@@ -2716,7 +2728,8 @@ export function createServer(options = {}) {
             env: ownerPasswordEnv,
             ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}),
           });
-          return send(res, 201, out);
+          const knowledgeFeed = feedMissionIntoKnowledgeCenter(db, { mission: out, input: b, actor: localOwner, env: ownerPasswordEnv });
+          return send(res, 201, { ...out, knowledgeFeed });
         }
         if (path === '/api/admin/swarms/mission') {
           const missionRes = await executeSovereignSwarmMission(db, b, localOwner, {

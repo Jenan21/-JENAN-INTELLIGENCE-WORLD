@@ -29,17 +29,22 @@ export function resolveDurableStateConfig(env = process.env) {
   };
 }
 
-function clientFor(config, fetchImpl) {
-  return createStateVaultClient({ baseUrl: config.baseUrl, bridgeSecret: config.bridgeSecret, ...(fetchImpl ? { fetchImpl } : {}) });
+function clientFor(config, fetchImpl, timeoutMs) {
+  return createStateVaultClient({
+    baseUrl: config.baseUrl,
+    bridgeSecret: config.bridgeSecret,
+    ...(fetchImpl ? { fetchImpl } : {}),
+    ...(typeof timeoutMs === 'number' ? { timeoutMs } : {}),
+  });
 }
 
 /** Called by the launcher BEFORE the server opens its databases. Never throws. */
-export async function restoreDurableState({ env = process.env, log = () => {}, fetchImpl } = {}) {
+export async function restoreDurableState({ env = process.env, log = () => {}, fetchImpl, timeoutMs = 12_000 } = {}) {
   const config = resolveDurableStateConfig(env);
   if (!config) { log([{ outcome: 'STATE_VAULT_DISABLED' }]); return []; }
   const targets = Object.fromEntries(Object.entries(config.targets).filter(([, file]) => typeof file === 'string' && file));
   try {
-    return await restoreMissingDatabases({ targets, client: clientFor(config, fetchImpl), masterKey: config.masterKey, log });
+    return await restoreMissingDatabases({ targets, client: clientFor(config, fetchImpl, timeoutMs), masterKey: config.masterKey, log });
   } catch (error) {
     const report = [{ outcome: 'RESTORE_FAILED', code: error instanceof StateVaultError ? error.code : 'ERROR' }];
     log(report);

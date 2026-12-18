@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { restoreDurableState } from '../src/persistence/durable-state.mjs';
 
-fs.mkdirSync('/tmp/jenan-data', { recursive: true });
+fs.mkdirSync('/tmp/jenan-data', { recursive: true, mode: 0o700 });
+try { fs.chmodSync('/tmp/jenan-data', 0o700); } catch { /* non-POSIX */ }
 
 const derive64 = (seed, label) =>
   crypto.createHash('sha256').update(`${label}:${seed}`).digest('hex');
@@ -78,13 +79,20 @@ const env = {
 };
 
 // Bring back the last committed encrypted snapshot (if any) BEFORE the server opens its databases.
+// Bounded to 12s per request so the HTTP server always binds $PORT promptly on Render wake-up.
 // Never fatal: a failed restore leaves the host to start clean and auto-provision the deterministic base.
 const restoreReport = await restoreDurableState({
   env,
+  timeoutMs: 12_000,
   log: (report) => console.log('JENAN state restore:', JSON.stringify(report)),
 });
 if (restoreReport.some((item) => item.outcome === 'RESTORED')) {
   console.log('JENAN state restore: previous encrypted state recovered');
+}
+for (const dbFile of [env.JENAN_DB_PATH, env.JENAN_IMMUNITY_DB_PATH]) {
+  if (dbFile && fs.existsSync(dbFile)) {
+    try { fs.chmodSync(dbFile, 0o600); } catch { /* non-POSIX */ }
+  }
 }
 
 const child = spawn(process.execPath, ['src/server.mjs'], { stdio: 'inherit', env });

@@ -20,7 +20,7 @@ import {
   createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, randomUUID,
 } from 'node:crypto';
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -196,8 +196,10 @@ export async function restoreMissingDatabases({ targets, client, masterKey, log 
       mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
       const staging = `${file}.restoring`;
       writeFileSync(staging, plain, { mode: 0o600 });
+      try { chmodSync(staging, 0o600); } catch { /* non-POSIX */ }
       for (const suffix of ['-wal', '-shm']) rmSync(`${file}${suffix}`, { force: true });
       renameSync(staging, file);
+      try { chmodSync(file, 0o600); } catch { /* non-POSIX */ }
       report.push({ name, outcome: 'RESTORED', bytes: plain.length });
     } catch (error) {
       report.push({ name, outcome: 'RESTORE_FAILED', code: error?.code ?? error?.name ?? 'ERROR' });

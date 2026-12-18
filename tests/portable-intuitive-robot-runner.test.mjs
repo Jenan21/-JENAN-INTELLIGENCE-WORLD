@@ -137,7 +137,7 @@ test('Target-entity routing, proactive intuition execution across 4 domains, kil
     assert.ok(uiMission.executionOutput.jobId);
     assert.ok(uiMission.executionOutput.seoReadinessPercent >= 90);
 
-    // 5. Proactive Intuition Domain 3: SPATIAL_AND_MAP_INTELLIGENCE (real spatial engine)
+    // 5. Proactive Intuition Domain 3: SPATIAL_AND_MAP_INTELLIGENCE (real spatial engine; live OSM disabled in tests)
     const mapMission = await dispatchIntuitiveRobotMission(
       db,
       {
@@ -146,7 +146,7 @@ test('Target-entity routing, proactive intuition execution across 4 domains, kil
         directiveAr: 'حلل الموقع الجغرافي وكثافة الحي التجاري على الخريطة',
       },
       OWNER,
-      { storageRoot: join(tmpRoot, 'storage') },
+      { storageRoot: join(tmpRoot, 'storage'), env: { ...process.env, JENAN_OSM_HARVEST: '0' } },
     );
     assert.equal(mapMission.status, 'COMPLETED');
     assert.equal(mapMission.intentDomain, 'SPATIAL_AND_MAP_INTELLIGENCE');

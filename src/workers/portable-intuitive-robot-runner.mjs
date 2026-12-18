@@ -28,6 +28,13 @@ import { getRobotGenome } from '../factory/custom-genome-composer.mjs';
 import { executeEngineJob } from '../engines/engine-gateway.mjs';
 import { auditRepositoryLive } from './world-engineering-maintenance-robot.mjs';
 import { resolveConfiguredAuditTargets } from './sentinel-24x7-scheduler.mjs';
+import {
+  SECTOR_FILTERS,
+  harvestOpenStreetMapContext,
+  resolveLocation,
+  resolveSectorFromText,
+} from '../spatial/osm-open-data-harvester.mjs';
+import { resolveGrowthHost, runGrowthSpider } from '../growth/growth-seo-spider.mjs';
 
 const get = (db, sql, ...args) => db.prepare(sql).get(...args);
 const all = (db, sql, ...args) => db.prepare(sql).all(...args);
@@ -327,6 +334,7 @@ export function assignRobotToTargetEntity(db, input, actor, { env = process.env 
  * Classifies natural-language Arabic/English directive + robot specialization with proactive intuition.
  */
 const INTENT_RULES = Object.freeze([
+  ['GROWTH_SPIDER_AND_BOUNTY', /(\bspider|\bcrawler|عنكبوت|زحف|indexnow|growth-bounty|صائد فرص|صائدو فرص|محركات البحث|الفهرسة)/],
   ['SECURITY_AND_MAINTENANCE', /(ثغر|أمن|امن|حماي|فحص|صيان|كود|برمج|مستودع|\bsecurity\b|\baudit|\bbug|\bvuln|\bcsp\b|\bxss\b|\bmaintenance\b|\bsoftware\b)/],
   ['UI_AND_LANDING_DESIGN', /(واجه|تصميم|هوي|صفح|هبوط|شعار|\bui\b|\bux\b|\bdesign\b|\blanding\b|\bseo\b|\bbrand)/],
   ['SPATIAL_AND_MAP_INTELLIGENCE', /(خريط|موقع|مكان|مسار|جغراف|إيجار|ايجار|\bmap|\bspatial\b|\bgeo|\broute|\bsite-suitability|\bcatchment|\bcartograph)/],
@@ -378,7 +386,7 @@ export async function dispatchIntuitiveRobotMission(
   db,
   input,
   actor,
-  { env = process.env, allowedScanRoots = [], storageRoot = null } = {},
+  { env = process.env, allowedScanRoots = [], storageRoot = null, outboundFetchImpl = globalThis.fetch } = {},
 ) {
   ensurePortableIntuitiveRobotSchema(db);
   requireAuthorizedOwnerOrCommander(actor);
@@ -515,6 +523,19 @@ export async function dispatchIntuitiveRobotMission(
         previewHeadline: directiveAr.slice(0, 65),
       };
     } else if (intentDomain === 'SPATIAL_AND_MAP_INTELLIGENCE') {
+      const location = resolveLocation(input?.location ?? {}, `${directiveAr} ${targetEntity}`);
+      const sector = SECTOR_FILTERS[input?.location?.sector] ? input.location.sector : resolveSectorFromText(directiveAr);
+      const radiusMeters = Math.max(200, Math.min(2000, Math.round(Number(input?.location?.radiusMeters ?? 800))));
+      let openData = null;
+      let openDataError = null;
+      if (location && String(env.JENAN_OSM_HARVEST ?? '1') !== '0') {
+        try {
+          openData = await harvestOpenStreetMapContext(db, { ...location, radiusMeters, sector }, { fetchImpl: outboundFetchImpl });
+        } catch (error) {
+          openDataError = error?.message?.slice(0, 120) || 'OPEN_DATA_UNAVAILABLE';
+        }
+      }
+      const real = openData?.counts;
       const spatialJob = await executeEngineJob(
         db,
         {
@@ -522,18 +543,18 @@ export async function dispatchIntuitiveRobotMission(
           engine: 'site-suitability',
           operation: 'scoreCatchmentProfile',
           payload: {
-            siteRef: 'INTUITIVE-CELL-1',
-            lat: 24.7136,
-            lng: 46.6753,
-            radiusMeters: 1000,
+            siteRef: location?.city ? `OSM-${location.city}`.slice(0, 60) : 'INTUITIVE-CELL-1',
+            lat: location?.lat ?? 24.7136,
+            lng: location?.lng ?? 46.6753,
+            radiusMeters,
             countryCode: 'SA',
-            sector: 'retail',
+            sector,
             modeledPopulation: 28500,
-            populationHexagons: 5,
-            competitorsInRadius: 8,
-            poisInRadius: 160,
-            buildingsCount: 390,
-            alleysCount: 20,
+            populationHexagons: Math.max(1, Math.round(radiusMeters / 200)),
+            competitorsInRadius: real ? real.competitorsInRadius : 8,
+            poisInRadius: real ? real.poisInRadius : 160,
+            buildingsCount: real ? real.buildingsCount : 390,
+            alleysCount: real ? Math.min(5000, real.roadsCount) : 20,
             farmsCount: 0,
           },
           actor: ownerActor,
@@ -544,7 +565,32 @@ export async function dispatchIntuitiveRobotMission(
         engineExecuted: 'central-site-suitability-spatial-engine',
         jobId: spatialJob.jobId,
         targetEntity,
+        dataProvenance: openData ? 'OPENSTREETMAP_ODBL_LIVE' : 'MODELED_DEFAULT_INPUTS',
+        location: location ? { city: location.city ?? null, lat: location.lat, lng: location.lng, radiusMeters, sector } : null,
+        openData: openData
+          ? {
+              source: openData.source,
+              attribution: openData.attribution,
+              fetchedAt: openData.fetchedAt,
+              cached: openData.cached,
+              counts: openData.counts,
+              populationNote: openData.population.note,
+              coverageNote: openData.coverageNote,
+            }
+          : { unavailable: true, reason: openDataError ?? (location ? 'OSM_HARVEST_DISABLED' : 'NO_LOCATION_IN_MISSION') },
+        fingerprintHint: openData ? `${openData.queryHash}:${openData.fetchedAt.slice(0, 10)}` : null,
         suitabilityOutput: spatialJob.output,
+      };
+    } else if (intentDomain === 'GROWTH_SPIDER_AND_BOUNTY') {
+      const host = resolveGrowthHost(`${directiveAr} ${targetEntity}`, input?.targetHost ?? null);
+      const submitIndexNow = input?.submitIndexNow === true || /(فهرس|indexnow|محركات البحث)/i.test(directiveAr);
+      const crawl = await runGrowthSpider(db, { host, maxPages: 12, submitIndexNow }, { fetchImpl: outboundFetchImpl });
+      realEngineDeliverable = {
+        engineExecuted: 'growth-seo-spider-and-bounty-hunter',
+        targetEntity,
+        dataProvenance: 'LIVE_CRAWL_OWN_HOSTS',
+        fingerprintHint: `${host}:${crawl.healthScore}:${crawl.counts.critical}:${crawl.counts.high}:${crawl.counts.medium}`,
+        ...crawl,
       };
     } else if (intentDomain === 'MARKETING_AND_ACQUISITION') {
       const safeCampaign = `jenan-${String(robot.world || 'growth').replace(/[^a-z0-9-]+/gi, '-').toLowerCase()}-campaign`;

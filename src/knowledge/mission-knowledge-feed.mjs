@@ -54,6 +54,12 @@ const INTENT_DOMAINS = Object.freeze({
     titleEn: 'Strategic Operations, Supervision & Execution Field Experience',
     skills: ['atomic-task-decomposition', 'operational-planning', 'supervision'],
   },
+  GROWTH_SPIDER_AND_BOUNTY: {
+    domainKey: 'field-growth-search-acquisition',
+    titleAr: 'خبرات عنكبوت النمو وصائدي فرص الظهور في محركات البحث',
+    titleEn: 'Growth Spider & Search Acquisition Bounty Experience',
+    skills: ['seo-crawl-audit', 'growth-bounty-ranking', 'indexnow-submission'],
+  },
 });
 
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
@@ -91,6 +97,8 @@ function ensureIntentDomain(db, intentDomain, actor) {
 
 /** Detects whether a mission ran purely on modeled/default inputs (no real source data was supplied). */
 function resolveProvenance(mission, input) {
+  const declared = mission?.executionOutput?.dataProvenance;
+  if (typeof declared === 'string' && declared) return declared;
   if (mission.intentDomain !== 'SPATIAL_AND_MAP_INTELLIGENCE') return 'ENGINE_COMPUTED_OUTPUT';
   const supplied = input && typeof input === 'object' && input.sourceData && typeof input.sourceData === 'object';
   return supplied ? 'OWNER_SUPPLIED_SOURCE_DATA' : 'MODELED_DEFAULT_INPUTS';
@@ -103,6 +111,7 @@ function lessonFingerprint(mission, robot) {
       intent: mission.intentDomain,
       specialization: robot?.specialization ?? null,
       engine: output.engineExecuted ?? null,
+      hint: output.fingerprintHint ?? null,
       directive: safeText(mission.directiveAr, 400).toLowerCase(),
     }),
   ).slice(0, 24);
@@ -114,6 +123,15 @@ function summarizeDeliverable(output) {
   if (typeof output.seoReadinessPercent === 'number') parts.push(`جاهزية SEO: ${output.seoReadinessPercent}%`);
   if (typeof output.healthScore === 'number') parts.push(`مؤشر صحة الكود: ${output.healthScore}`);
   if (typeof output.channelsPrepared === 'number') parts.push(`القنوات المجهزة: ${output.channelsPrepared}`);
+  if (typeof output.pagesCrawled === 'number') {
+    parts.push(`الموقع: ${output.host} · صفحات مفحوصة: ${output.pagesCrawled} · مؤشر الظهور: ${output.healthScore}`);
+    const top = Array.isArray(output.bountyBoard) ? output.bountyBoard.slice(0, 3).map((b) => `${b.severity}:${b.code}`).join('، ') : '';
+    if (top) parts.push(`أهم الفرص: ${top}`);
+  }
+  if (output.openData?.counts) {
+    const c = output.openData.counts;
+    parts.push(`بيانات OpenStreetMap الحية: نقاط اهتمام ${c.poisInRadius} · منافسون ${c.competitorsInRadius} · مبانٍ ${c.buildingsCount} · طرق ${c.roadsCount}`);
+  }
   if (output.suitabilityOutput && typeof output.suitabilityOutput === 'object') {
     const s = output.suitabilityOutput;
     const score = s.suitabilityScore ?? s.score ?? s.overallScore;

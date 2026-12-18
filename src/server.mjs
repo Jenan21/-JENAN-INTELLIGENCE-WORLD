@@ -320,6 +320,7 @@ import {evaluateOperationalReadiness} from './readiness/operational-readiness.mj
 import {bootstrapIntelligenceCenter, autoProvisionEnabled} from './bootstrap/auto-provision.mjs';
 import {feedMissionIntoKnowledgeCenter, getKnowledgeCenterFeedSummary} from './knowledge/mission-knowledge-feed.mjs';
 import {manufactureRobotBatch} from './factory/batch-manufacturing.mjs';
+import {createMapProposalFromMission, listMapProposals, reviewMapProposal} from './spatial/map-data-proposals.mjs';
 import {attachDurableState} from './persistence/durable-state.mjs';
 
 const MAX_BODY = 120_000;
@@ -457,6 +458,7 @@ export function createServer(options = {}) {
   const expectedOwnerUserId = (options.ownerUserId ?? process.env.JENAN_INTELLIGENCE_OWNER_USER_ID ?? '').trim() || null;
   const ownerPasswordEnv = options.env ?? process.env;
   const modelFetchImpl = options.modelFetchImpl ?? globalThis.fetch;
+  const outboundFetchImpl = options.outboundFetchImpl ?? globalThis.fetch;
   const sentinel24x7 = createSentinel24x7Controller(db, { env: ownerPasswordEnv, fetchImpl: modelFetchImpl });
   if (ownerPasswordEnv.JENAN_SENTINEL_24X7_ENABLED === '1') {
     sentinel24x7.start();
@@ -1725,10 +1727,12 @@ export function createServer(options = {}) {
           const actor = resolvePortalActor(b);
           const out = await dispatchIntuitiveRobotMission(db, b, actor, {
             env: ownerPasswordEnv,
+            outboundFetchImpl,
             ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}),
           });
           const knowledgeFeed = feedMissionIntoKnowledgeCenter(db, { mission: out, input: b, actor, env: ownerPasswordEnv });
-          return send(res, 201, { ...out, knowledgeFeed });
+          const mapProposal = createMapProposalFromMission(db, out);
+          return send(res, 201, { ...out, knowledgeFeed, mapProposal });
         }
         if (req.method === 'POST' && sub === '/api/v1/factory/robots/batch-manufacture') {
           const b = await requestBody(req);
@@ -1738,6 +1742,16 @@ export function createServer(options = {}) {
         if (req.method === 'GET' && sub === '/api/v1/knowledge/feed-summary') {
           const limit = Number(url.searchParams.get('limit') || 8);
           return send(res, 200, getKnowledgeCenterFeedSummary(db, { limit }));
+        }
+        if (req.method === 'GET' && sub === '/api/v1/knowledge/map-proposals') {
+          const limit = Number(url.searchParams.get('limit') || 10);
+          const status = url.searchParams.get('status') || null;
+          return send(res, 200, listMapProposals(db, { status, limit }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/knowledge/map-proposals/review') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          return send(res, 200, reviewMapProposal(db, { proposalId: b.proposalId, decision: b.decision, notes: b.notes }, actor));
         }
         if (req.method === 'POST' && sub === '/api/v1/factory/robots/portable-capsule') {
           const b = await requestBody(req);
@@ -2726,10 +2740,12 @@ export function createServer(options = {}) {
         if (path === '/api/admin/robots/dispatch-intuitive') {
           const out = await dispatchIntuitiveRobotMission(db, b, localOwner, {
             env: ownerPasswordEnv,
+            outboundFetchImpl,
             ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}),
           });
           const knowledgeFeed = feedMissionIntoKnowledgeCenter(db, { mission: out, input: b, actor: localOwner, env: ownerPasswordEnv });
-          return send(res, 201, { ...out, knowledgeFeed });
+          const mapProposal = createMapProposalFromMission(db, out);
+          return send(res, 201, { ...out, knowledgeFeed, mapProposal });
         }
         if (path === '/api/admin/swarms/mission') {
           const missionRes = await executeSovereignSwarmMission(db, b, localOwner, {

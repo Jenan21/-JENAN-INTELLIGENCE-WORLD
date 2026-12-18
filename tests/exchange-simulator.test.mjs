@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import Decimal from 'decimal.js';
 import { openStore } from '../src/core.mjs';
 import { createServer } from '../src/server.mjs';
@@ -26,6 +27,7 @@ import {
 } from '../src/exchange-sim/matching-engine.mjs';
 
 const D = Decimal.clone({ precision: 34, rounding: Decimal.ROUND_HALF_EVEN });
+const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SUPER_ADMIN = Object.freeze({ id: 'owner-khaled', role: 'SUPER_ADMIN' });
 const NON_ADMIN = Object.freeze({ id: 'user-guest', role: 'USER' });
 
@@ -415,15 +417,15 @@ test('8. Constitutional Security: SUPER_ADMIN RBAC (403), Zero-PII (422), Propri
   );
 
   // Exact Line 1 Proprietary Header on backend file
-  const backendSrc = readFileSync(resolve('src/exchange-sim/matching-engine.mjs'), 'utf8');
-  const firstLine = backendSrc.split('\n')[0];
+  const backendSrc = readFileSync(resolve(REPO_ROOT, 'src/exchange-sim/matching-engine.mjs'), 'utf8');
+  const firstLine = backendSrc.split(/\r?\n/)[0];
   assert.equal(
     firstLine,
     '/* PROPRIETARY AND CONFIDENTIAL: This source code is the exclusive property and trade secret of Jenan PRO. Unauthorized copying, disclosure, or distribution is strictly prohibited. Architecture by Khaled (Abu Abdullah). */',
   );
 
   // public/exchange-sim.html hygiene checks (zero secrets, zero backend header, zero external CDN, full branding + 42 symbols)
-  const html = readFileSync(resolve('public/exchange-sim.html'), 'utf8');
+  const html = readFileSync(resolve(REPO_ROOT, 'public/exchange-sim.html'), 'utf8');
   assert.ok(html.includes('جنان تداول'), 'UI must clearly display Jenan Trading Arabic branding');
   assert.ok(html.includes('بيئة تدريب ومحاكاة 100%'), 'UI must display 100% simulation training banner');
   assert.ok(!/PROPRIETARY AND CONFIDENTIAL/i.test(html), 'Public HTML must NEVER contain backend proprietary header');
@@ -773,7 +775,7 @@ test('11. QA Regression (HIGH-1, MEDIUM-1, MEDIUM-3, LOW-1): Isolated underfunde
   }
 
   // MEDIUM-3: Verify SERVER_SQLITE hydration & server-synced cancel/close hooks in public/exchange-sim.html
-  const html = readFileSync(resolve('public/exchange-sim.html'), 'utf8');
+  const html = readFileSync(resolve(REPO_ROOT, 'public/exchange-sim.html'), 'utf8');
   assert.ok(html.includes('async function syncServerSnapshot()'));
   assert.ok(html.includes('snap.portfolio.balances'));
   assert.ok(html.includes('snap.openOrders'));

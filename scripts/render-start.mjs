@@ -10,7 +10,36 @@ const derive64 = (seed, label) =>
 
 const ownerSeed = process.env.JENAN_OWNER_SECRET || '';
 const reviewerSeed = process.env.JENAN_REVIEWER_SECRET || '';
+const vaultSeed = process.env.JENAN_VAULT_MASTER_KEY || ownerSeed;
 const bizToken = process.env.JENAN_WORLD_TOKEN_BUSINESS || '';
+const swToken = process.env.JENAN_WORLD_TOKEN_SOFTWARE || '';
+const mapToken = process.env.JENAN_WORLD_TOKEN_MAP || '';
+
+const deriveEncryptionKeysJson = () => {
+  if (process.env.JENAN_ENCRYPTION_KEYS) return process.env.JENAN_ENCRYPTION_KEYS;
+  if (!vaultSeed) return undefined;
+  const keyB64 = crypto.createHash('sha256').update(`jenan-record-enc-k1:${vaultSeed}`).digest('base64');
+  return JSON.stringify({ k1: keyB64 });
+};
+
+const deriveWorldTokens = () => {
+  if (process.env.JENAN_WORLD_TOKENS_JSON) return process.env.JENAN_WORLD_TOKENS_JSON;
+  const tokens = { business: derive64(bizToken, 'world-business') };
+  if (swToken) tokens.software = derive64(swToken, 'world-software');
+  if (mapToken) tokens.map = derive64(mapToken, 'world-map');
+  return JSON.stringify(tokens);
+};
+
+const WORLD_DEFAULT_OPS = Object.freeze([
+  'orders:create',
+  'orders:read',
+  'results:read',
+  'engines:catalog',
+  'engines:execute',
+  'engines:read',
+]);
+
+const encryptionKeysJson = deriveEncryptionKeysJson();
 
 const env = {
   ...process.env,
@@ -28,21 +57,20 @@ const env = {
     process.env.JENAN_IMMUNITY_MONITOR_CONTROL_SECRET || derive64(ownerSeed + reviewerSeed, 'immunity-monitor'),
   JENAN_IMMUNITY_REVIEWER_CONTROL_SECRET:
     process.env.JENAN_IMMUNITY_REVIEWER_CONTROL_SECRET || derive64(reviewerSeed, 'immunity-reviewer'),
-  JENAN_WORLD_TOKENS_JSON:
-    process.env.JENAN_WORLD_TOKENS_JSON || JSON.stringify({ business: derive64(bizToken, 'world-business') }),
+  ...(encryptionKeysJson
+    ? {
+        JENAN_ENCRYPTION: process.env.JENAN_ENCRYPTION ?? 'on',
+        JENAN_ENCRYPTION_KEYS: encryptionKeysJson,
+        JENAN_ENCRYPTION_ACTIVE_KEY: process.env.JENAN_ENCRYPTION_ACTIVE_KEY ?? 'k1',
+      }
+    : {}),
+  JENAN_WORLD_TOKENS_JSON: deriveWorldTokens(),
   JENAN_WORLD_PERMISSIONS_JSON:
     process.env.JENAN_WORLD_PERMISSIONS_JSON ||
     JSON.stringify({
-      business: {
-        operations: [
-          'orders:create',
-          'orders:read',
-          'results:read',
-          'engines:catalog',
-          'engines:execute',
-          'engines:read',
-        ],
-      },
+      business: { operations: WORLD_DEFAULT_OPS },
+      ...(swToken ? { software: { operations: WORLD_DEFAULT_OPS } } : {}),
+      ...(mapToken ? { map: { operations: WORLD_DEFAULT_OPS } } : {}),
     }),
   // This host's disk is ephemeral: re-establish the zero-cost base on every boot and keep the 24/7 patrol on.
   JENAN_AUTO_PROVISION: process.env.JENAN_AUTO_PROVISION ?? '1',

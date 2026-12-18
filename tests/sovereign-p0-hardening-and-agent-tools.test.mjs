@@ -97,7 +97,11 @@ test('1. Dockerfile.engines-worker copied file set boots worker-server.mjs clean
       mkdirSync(resolve(destAbs, '..'), { recursive: true });
       cpSync(srcAbs, destAbs, { recursive: true });
     }
-    symlinkSync(join(REPO_ROOT, 'node_modules'), join(stageDir, 'node_modules'));
+    symlinkSync(
+      join(REPO_ROOT, 'node_modules'),
+      join(stageDir, 'node_modules'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
 
     // Import worker-server.mjs from the isolated staged directory and verify all 5 pool profiles resolve
     const out = execFileSync(

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { openStore } from '../src/core.mjs';
@@ -171,23 +171,29 @@ test('Target-entity routing, proactive intuition execution across 4 domains, kil
     const history = listIntuitiveRobotMissions(db, { limit: 10 });
     assert.equal(history.length, 4);
 
-    // 7. Reject intermediate symlink traversal inside an allowed root (<tmpRoot>/escape-link -> /)
+    // 7. Reject intermediate symlink traversal inside an allowed root (<tmpRoot>/escape-link -> outside dir)
+    const outsideDir = join(tmpRoot, '..', `jenan-outside-${Date.now()}`);
+    mkdirSync(join(outsideDir, 'etc'), { recursive: true });
     const escapeLink = join(tmpRoot, 'escape-link');
-    symlinkSync('/', escapeLink);
-    await assert.rejects(
-      () =>
-        dispatchIntuitiveRobotMission(
-          db,
-          {
-            robotId,
-            directiveAr: 'افحص الثغرات الأمنية فوراً',
-            targetRepoPath: join(escapeLink, 'etc'),
-          },
-          OWNER,
-          { allowedScanRoots: [tmpRoot] },
-        ),
-      /targetRepoPath must reside within configured JENAN audit roots/,
-    );
+    symlinkSync(outsideDir, escapeLink, process.platform === 'win32' ? 'junction' : 'dir');
+    try {
+      await assert.rejects(
+        () =>
+          dispatchIntuitiveRobotMission(
+            db,
+            {
+              robotId,
+              directiveAr: 'افحص الثغرات الأمنية فوراً',
+              targetRepoPath: join(escapeLink, 'etc'),
+            },
+            OWNER,
+            { allowedScanRoots: [tmpRoot] },
+          ),
+        /targetRepoPath must reside within configured JENAN audit roots/,
+      );
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
 
     // 8. Global Kill-Switch halts immediately (fail-closed) without mutating target assignments and blocks capsule export
     const assignBefore = db

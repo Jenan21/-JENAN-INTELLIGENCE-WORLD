@@ -78,10 +78,10 @@ test('Zero-Cost All-Worlds Docker Compose enforces loopback-only binding, HTTPS 
   assert.match(ui, /id="customRobotForm"/);
   assert.match(ui, /\/api\/admin\/swarms\/assign/);
 
-  // Shell syntax check
-  execFileSync('bash', ['-n', resolve(ROOT, 'scripts/zero-cost-oracle-setup.sh')]);
-  execFileSync('bash', ['-n', resolve(ROOT, 'scripts/vps-one-click-setup.sh')]);
-  execFileSync('bash', ['-n', resolve(ROOT, 'deploy/postgres/init-isolated-world-dbs.sh')]);
+  // Shell syntax check (strip CRLF on Windows checkouts and feed via stdin)
+  execFileSync('bash', ['-n'], { input: readFileSync(resolve(ROOT, 'scripts/zero-cost-oracle-setup.sh'), 'utf8').replace(/\r\n/g, '\n') });
+  execFileSync('bash', ['-n'], { input: readFileSync(resolve(ROOT, 'scripts/vps-one-click-setup.sh'), 'utf8').replace(/\r\n/g, '\n') });
+  execFileSync('bash', ['-n'], { input: readFileSync(resolve(ROOT, 'deploy/postgres/init-isolated-world-dbs.sh'), 'utf8').replace(/\r\n/g, '\n') });
 });
 
 test('sovereign-core boots cleanly in production mode with exact zero-cost compose env vars and answers /healthz 200', async () => {

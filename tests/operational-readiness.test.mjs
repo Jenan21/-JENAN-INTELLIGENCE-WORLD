@@ -97,3 +97,91 @@ test('health and the owner portal report measured readiness; the explicit lock k
     await Promise.all([new Promise((r) => open.server.close(r)), new Promise((r) => locked.server.close(r))]);
   }
 });
+
+test('owner engines overview/telemetry, /pools/<pool> isolation, /api/engines/*, ?consume=1, and factory bootstrap work end-to-end', async () => {
+  const ownerId = 'owner-khaled';
+  const portal = 'p'.repeat(64);
+  const bizToken = 'b'.repeat(64);
+  const { server } = createServer({
+    ownerSecret: 'o'.repeat(48),
+    reviewerSecret: 'r'.repeat(48),
+    portalSecret: portal,
+    ownerUserId: ownerId,
+    enforceImmunity: true,
+    immunityDbPath: ':memory:',
+    worldTokensJSON: JSON.stringify({ business: bizToken }),
+    worldPermissions: {
+      business: {
+        operations: ['orders:create', 'orders:read', 'results:read', 'engines:catalog', 'engines:execute', 'engines:read'],
+      },
+    },
+    dbPath: ':memory:',
+  });
+  const baseUrl = await listen(server);
+  try {
+    // 1. Pool-scoped /pools/software/healthz & /pools/business-analysis/healthz
+    const swHealth = await (await fetch(`${baseUrl}/pools/software/healthz`)).json();
+    assert.equal(swHealth.status, 'ok');
+    assert.equal(swHealth.pool, 'software');
+    assert.deepEqual(swHealth.mountedEngines, ['pdf', 'sheets', 'docs', 'files', 'clean']);
+
+    const baHealth = await (await fetch(`${baseUrl}/pools/business-analysis/healthz`)).json();
+    assert.equal(baHealth.status, 'ok');
+    assert.equal(baHealth.pool, 'business-analysis');
+    assert.equal(baHealth.mountedEngines.length, 13);
+
+    // 2. Owner engines overview includes telemetry + gateway metrics
+    const ov = await (
+      await fetch(`${baseUrl}/api/bridge/owner/engines/overview`, {
+        headers: { authorization: `Bearer ${portal}` },
+      })
+    ).json();
+    assert.equal(ov.totalEngines, 29);
+    assert.equal(typeof ov.telemetry.memoryRssMb, 'number');
+    assert.equal(typeof ov.metrics.totalJobs, 'number');
+
+    // 3. Enforce pool boundary on /pools/software execute
+    const crossPool = await fetch(`${baseUrl}/pools/software/api/owner/engines/execute`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${portal}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        actor: { id: ownerId, role: 'SUPER_ADMIN' },
+        engine: 'financial-feasibility',
+        operation: 'analyze',
+        payload: {},
+      }),
+    });
+    assert.equal(crossPool.status, 403);
+
+    // 4. Direct /api/engines/execute compatible with JenanCoreEnginesClient
+    const worldExec = await fetch(`${baseUrl}/api/engines/execute`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${bizToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        engine: 'financial-feasibility',
+        operation: 'analyze',
+        payload: { cashFlows: [-100000, 40000, 45000, 50000] },
+      }),
+    });
+    assert.equal(worldExec.status, 201);
+    const execBody = await worldExec.json();
+    assert.equal(execBody.engine, 'financial-feasibility');
+
+    // 5. Idempotent zero-cost Factory Bootstrap (swarms + 56 robots + Pilot Trio + identities)
+    const bootRes = await fetch(`${baseUrl}/api/bridge/owner/factory/bootstrap`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${portal}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ actor: { id: ownerId, role: 'SUPER_ADMIN' } }),
+    });
+    assert.equal(bootRes.status, 200);
+    const boot = await bootRes.json();
+    assert.equal(boot.ok, true);
+    assert.equal(boot.costSar, '0.00');
+    assert.ok(boot.factory.factoryRobots >= 56);
+    assert.equal(boot.factory.pilotTrioProvisioned, 4);
+    assert.ok(boot.factory.cryptoRobotIdentities >= 4);
+    assert.ok(boot.readiness.verifiedChecks >= 7);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});

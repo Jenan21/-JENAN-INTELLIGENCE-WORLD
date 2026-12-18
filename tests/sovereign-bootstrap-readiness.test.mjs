@@ -170,7 +170,7 @@ test('Static security audit: Sovereign Live Bridge Deployment Pack enforces bulk
   const liveCompose = readFileSync(
     fileURLToPath(new URL('../deploy/docker-compose.sovereign-live.yml', import.meta.url)),
     'utf8',
-  );
+  ).replace(/\r\n/g, '\n');
   assert.ok(liveCompose.includes('jenan_factory_data:/var/lib/jenan-factory'));
   assert.ok(liveCompose.includes('jenan_immunity_data:/var/lib/jenan-security'));
   assert.equal((liveCompose.match(/jenan_immunity_data:\/run\/jenan-immunity:ro/g) ?? []).length, 5);

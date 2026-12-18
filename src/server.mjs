@@ -29,11 +29,20 @@ import {
 } from './creative/studio-service.mjs';
 import {
   MAX_ENGINE_HTTP_BODY_BYTES,
+  deleteEngineArtifact,
   executeEngineJob,
   getCentralEngineCatalog,
+  getEngineGatewayMetrics,
   listEngineJobs,
+  purgeExpiredEngineArtifacts,
   readEngineArtifact,
 } from './engines/engine-gateway.mjs';
+import {
+  ENGINE_POOL_PROFILES,
+  createPoolTelemetry,
+  filterCatalogForPool,
+} from './engines/pool-telemetry.mjs';
+import { isProviderConfigured } from './models/provider-adapter.mjs';
 import {
   listAcademyClassifications,
   getAcademyClassificationDetail,
@@ -564,11 +573,54 @@ export function createServer(options = {}) {
     readinessCache = { at: Date.now(), value };
     return value;
   };
+  const coreEngineTelemetry = createPoolTelemetry('unified-bridge', 16);
+  const buildOwnerEnginesOverviewPayload = (poolProfile = null) => {
+    const rawCatalog = getCentralEngineCatalog(db, { world: 'owner' });
+    const catalog = poolProfile ? filterCatalogForPool(rawCatalog, poolProfile) : rawCatalog;
+    const aiKeysPresent = ['gemini', 'openai', 'anthropic'].some((p) => isProviderConfigured(p, modelEnv));
+    return {
+      ...catalog,
+      service: 'JENAN CORE ENGINES BRIDGE',
+      pool: poolProfile ? poolProfile.pool : 'all',
+      poolNameAr: poolProfile ? poolProfile.nameAr : ENGINE_POOL_PROFILES.all.nameAr,
+      mountedEngines: poolProfile ? [...poolProfile.engines] : [...ENGINE_POOL_PROFILES.all.engines],
+      isolatedFromIntelligenceVault: false,
+      aiKeysPresent,
+      artifactTtlMinutes: 15,
+      observedAt: new Date().toISOString(),
+      telemetry: coreEngineTelemetry.snapshot(),
+      catalog,
+      metrics: getEngineGatewayMetrics(db),
+      recentJobs: listEngineJobs(db, { world: 'owner', limit: 25 }),
+    };
+  };
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');
-      const path = url.pathname;
+      let path = url.pathname;
+      let activePoolProfile = null;
+      const poolPrefixMatch = path.match(/^\/pools\/([a-z0-9-]+)(\/.*)?$/);
+      if (poolPrefixMatch) {
+        const candidateProfile = ENGINE_POOL_PROFILES[poolPrefixMatch[1]];
+        if (!candidateProfile || candidateProfile.pool === 'all') {
+          return send(res, 404, { error: 'Unknown engine pool' });
+        }
+        activePoolProfile = candidateProfile;
+        path = poolPrefixMatch[2] || '/';
+      }
       if (req.method === 'GET' && path === '/healthz') {
+        if (activePoolProfile) {
+          return send(res, 200, {
+            status: 'ok',
+            service: 'jenan-core-engines-worker',
+            version: '1.2.0-unified-pool',
+            pool: activePoolProfile.pool,
+            poolNameAr: activePoolProfile.nameAr,
+            mountedEngines: [...activePoolProfile.engines],
+            isolatedFromIntelligenceVault: false,
+            observedAt: new Date().toISOString(),
+          });
+        }
         const readiness = currentReadiness();
         return send(res, 200, {
           status: 'ok',
@@ -717,6 +769,10 @@ export function createServer(options = {}) {
           immunity: immuneSummary,
           factory: privateFactorySnapshot(db, { securityDb }),
           readiness: currentReadiness(),
+          sentinel: {
+            status: sentinel24x7.status(),
+            recentPatrols: sentinel24x7.overview(10).recentPatrols,
+          },
           pilotTrio,
           creativeStudio,
           academyClassifications,
@@ -811,52 +867,146 @@ export function createServer(options = {}) {
         });
         return send(res, outcome.status, outcome.body);
       }
-      if (path.startsWith('/api/bridge/owner/engines') || path.startsWith('/api/v1/owner/engines')) {
-        const engPath = path.startsWith('/api/v1/owner/engines')
-          ? '/api/bridge/owner/engines' + path.slice('/api/v1/owner/engines'.length)
-          : path;
+      if (path === '/api/bridge/owner/factory/bootstrap' || path === '/api/v1/factory/bootstrap') {
+        if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed' });
         if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
         const auth = req.headers.authorization || '';
         const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
         if (!safeEqual(token, portalKey)) return send(res, 401, { error: 'Unauthorized portal' });
-        if (req.method === 'GET' && engPath === '/api/bridge/owner/engines/catalog') {
-          return send(res, 200, getCentralEngineCatalog(db, { world: 'owner' }));
+        const b = await requestBody(req);
+        const actor = resolvePortalActor(b);
+        const pilotRes = provisionPilotTrio(db, { validityDays: 365 }, { owner: actor });
+        const hierarchyRes = provisionCommandHierarchy(db, {}, actor, { env: ownerPasswordEnv });
+        const existingCov = getPlatformRobotCoverage(db, { world: 'business' });
+        const coverageRes = (existingCov.totalStagedRobots ?? 0) < (existingCov.requiredTotalSlots ?? 36)
+          ? stagePlatformRobotCoverage(db, { world: 'business' }, actor)
+          : { totalStagedRobots: existingCov.totalStagedRobots, newlyCreated: 0 };
+        const pilotRows = db.prepare('SELECT slot_key, world FROM pilot_trio_robots').all();
+        let identitiesIssued = 0;
+        for (const pRow of pilotRows) {
+          const rid = `pilot:${pRow.slot_key}`;
+          if (!getRobotCryptographicIdentity(db, rid)) {
+            issueRobotCryptographicIdentity(db, { robotId: rid, world: pRow.world || 'intelligence' }, actor, { env: ownerPasswordEnv });
+            identitiesIssued += 1;
+          }
+        }
+        readinessCache = null;
+        return send(res, 200, {
+          ok: true,
+          costSar: '0.00',
+          provisioned: {
+            hierarchy: {
+              newlyCreatedDirectors: hierarchyRes.newlyCreatedDirectors?.length ?? hierarchyRes.newlyCreatedDirectors ?? 0,
+              newlyManufacturedSwarmRobots: hierarchyRes.newlyManufacturedSwarmRobots ?? 0,
+            },
+            advertisingAcademy: Boolean(pilotRes.advertisingAcademy),
+            coverageStaged: coverageRes.totalStagedRobots ?? 36,
+            pilotTrio: pilotRes,
+            identitiesIssued,
+          },
+          readiness: currentReadiness(),
+          factory: privateFactorySnapshot(db, { securityDb }),
+        });
+      }
+      if (
+        path.startsWith('/api/bridge/owner/engines') ||
+        path.startsWith('/api/v1/owner/engines') ||
+        (activePoolProfile && path.startsWith('/api/owner/engines'))
+      ) {
+        const engPath = path.startsWith('/api/v1/owner/engines')
+          ? '/api/bridge/owner/engines' + path.slice('/api/v1/owner/engines'.length)
+          : path.startsWith('/api/owner/engines')
+            ? '/api/bridge/owner/engines' + path.slice('/api/owner/engines'.length)
+            : path;
+        if (!portalKey) return send(res, 503, { error: 'Owner portal bridge not configured' });
+        const auth = req.headers.authorization || '';
+        const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+        if (!safeEqual(token, portalKey)) return send(res, 401, { error: 'Unauthorized portal' });
+        if (req.method === 'GET' && (engPath === '/api/bridge/owner/engines/catalog' || engPath === '/api/bridge/owner/engines/overview')) {
+          return send(res, 200, buildOwnerEnginesOverviewPayload(activePoolProfile));
+        }
+        if (req.method === 'GET' && engPath === '/api/bridge/owner/engines/metrics') {
+          if (url.searchParams.get('format') === 'json') {
+            return send(res, 200, {
+              pool: activePoolProfile ? activePoolProfile.pool : 'unified-bridge',
+              telemetry: coreEngineTelemetry.snapshot(),
+              storage: getEngineGatewayMetrics(db),
+            });
+          }
+          const body = coreEngineTelemetry.toPrometheus();
+          res.writeHead(200, {
+            'content-type': 'text/plain; version=0.0.4; charset=utf-8',
+            'content-length': Buffer.byteLength(body),
+            'cache-control': 'no-store',
+          });
+          res.end(body);
+          return;
         }
         if (req.method === 'GET' && engPath === '/api/bridge/owner/engines/jobs') {
           const eng = url.searchParams.get('engine') || null;
           const lim = Number(url.searchParams.get('limit') || 30);
           return send(res, 200, { jobs: listEngineJobs(db, { world: 'owner', engine: eng, limit: lim }) });
         }
+        if (req.method === 'POST' && engPath === '/api/bridge/owner/engines/purge-expired') {
+          const b = await requestBody(req);
+          resolvePortalActor(b);
+          const maxAgeMinutes = Number.isFinite(Number(b?.maxAgeMinutes)) ? Math.max(0, Number(b.maxAgeMinutes)) : 15;
+          const purged = purgeExpiredEngineArtifacts(db, {
+            maxAgeMs: maxAgeMinutes * 60_000,
+            ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}),
+          });
+          return send(res, 200, { ok: true, pool: activePoolProfile ? activePoolProfile.pool : 'all', ...purged });
+        }
         if (req.method === 'POST' && engPath === '/api/bridge/owner/engines/execute') {
           const b = await requestBody(req, MAX_ENGINE_HTTP_BODY_BYTES);
           const actor = resolvePortalActor(b);
-          const result = await executeEngineJob(
-            db,
-            {
-              world: 'owner',
-              engine: b.engine,
-              operation: b.operation,
-              payload: b.payload ?? {},
-              actor,
-              idempotencyKey: b.idempotencyKey ?? null,
-            },
-            {
-              ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}),
-              ...(creativeStorageRoot ? { creativeStorageRoot } : {}),
-              ...(engineDailyQuotaOverride !== undefined ? { dailyQuotaOverride: engineDailyQuotaOverride } : {}),
-              fetchImpl: modelFetchImpl,
-              env: modelEnv,
-            },
-          );
-          return send(res, result.replayed ? 200 : 201, result);
+          if (activePoolProfile && !activePoolProfile.engineSet.has(b.engine)) {
+            return send(res, 403, { error: `Engine '${b.engine}' is outside pool '${activePoolProfile.pool}'` });
+          }
+          if (!coreEngineTelemetry.tryAcquire()) {
+            return send(res, 503, { error: 'Engine concurrency limit reached' }, { 'retry-after': '2' });
+          }
+          const t0 = Date.now();
+          let ok = false;
+          try {
+            const result = await executeEngineJob(
+              db,
+              {
+                world: 'owner',
+                engine: b.engine,
+                operation: b.operation,
+                payload: b.payload ?? {},
+                actor,
+                idempotencyKey: b.idempotencyKey ?? null,
+              },
+              {
+                ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}),
+                ...(creativeStorageRoot ? { creativeStorageRoot } : {}),
+                ...(engineDailyQuotaOverride !== undefined ? { dailyQuotaOverride: engineDailyQuotaOverride } : {}),
+                fetchImpl: modelFetchImpl,
+                env: modelEnv,
+              },
+            );
+            ok = true;
+            return send(res, result.replayed ? 200 : 201, result);
+          } finally {
+            coreEngineTelemetry.release(Date.now() - t0, ok, false);
+          }
         }
         const ownerArtifactMatch = engPath.match(/^\/api\/bridge\/owner\/engines\/artifacts\/([^/]+)\/([^/]+)$/);
         if (req.method === 'GET' && ownerArtifactMatch) {
+          const consume = url.searchParams.get('consume') === '1';
+          const storageOpts = engineStorageRoot ? { storageRoot: engineStorageRoot } : {};
           const fileObj = readEngineArtifact(
             db,
             { world: 'owner', artifactId: ownerArtifactMatch[1], fileName: ownerArtifactMatch[2] },
-            { ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}) },
+            storageOpts,
           );
+          if (consume) {
+            try {
+              deleteEngineArtifact(db, { world: 'owner', artifactId: ownerArtifactMatch[1] }, storageOpts);
+            } catch { /* best-effort atomic consume */ }
+          }
           res.writeHead(200, {
             'content-type': fileObj.mimeType,
             'content-length': fileObj.buffer.length,
@@ -864,6 +1014,7 @@ export function createServer(options = {}) {
             'x-content-type-options': 'nosniff',
             'referrer-policy': 'no-referrer',
             'x-jenan-sha256': fileObj.sha256,
+            ...(consume ? { 'x-jenan-consumed': 'true' } : {}),
             'content-disposition': `inline; filename="${fileObj.fileName}"`,
           });
           res.end(fileObj.buffer);
@@ -2064,10 +2215,12 @@ export function createServer(options = {}) {
         }
         return send(res, 404, { error: 'Route unavailable' });
       }
-      if (path.startsWith('/api/bridge/') || path.startsWith('/api/v1/engines/')) {
+      if (path.startsWith('/api/bridge/') || path.startsWith('/api/v1/engines/') || path.startsWith('/api/engines/')) {
         const effectivePath = path.startsWith('/api/v1/engines/')
           ? '/api/bridge/engines/' + path.slice('/api/v1/engines/'.length)
-          : path;
+          : path.startsWith('/api/engines/')
+            ? '/api/bridge/engines/' + path.slice('/api/engines/'.length)
+            : path;
         const auth = req.headers.authorization || '';
         let world;
         let admitted = null;
@@ -2144,7 +2297,8 @@ export function createServer(options = {}) {
           return send(res, 200, ack);
         }
         if (req.method === 'GET' && effectivePath === '/api/bridge/engines/catalog') {
-          const catalog = getCentralEngineCatalog(db, { world });
+          const rawCat = getCentralEngineCatalog(db, { world });
+          const catalog = activePoolProfile ? filterCatalogForPool(rawCat, activePoolProfile) : rawCat;
           if (admitted) worldGateway.assertActive(admitted);
           return send(res, 200, catalog);
         }
@@ -2158,35 +2312,56 @@ export function createServer(options = {}) {
         if (req.method === 'POST' && effectivePath === '/api/bridge/engines/execute') {
           const input = await requestBody(req, MAX_ENGINE_HTTP_BODY_BYTES);
           if (admitted) worldGateway.assertActive(admitted);
-          const result = await executeEngineJob(
-            db,
-            {
-              world,
-              engine: input.engine,
-              operation: input.operation,
-              payload: input.payload ?? {},
-              actor: { id: `world:${world}`, role: 'WORLD_SERVICE' },
-              idempotencyKey: input.idempotencyKey ?? null,
-            },
-            {
-              ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}),
-              ...(creativeStorageRoot ? { creativeStorageRoot } : {}),
-              ...(engineDailyQuotaOverride !== undefined ? { dailyQuotaOverride: engineDailyQuotaOverride } : {}),
-              fetchImpl: modelFetchImpl,
-              env: modelEnv,
-            },
-          );
+          if (activePoolProfile && !activePoolProfile.engineSet.has(input.engine)) {
+            return send(res, 403, { error: `Engine '${input.engine}' is outside pool '${activePoolProfile.pool}'` });
+          }
+          if (!coreEngineTelemetry.tryAcquire()) {
+            return send(res, 503, { error: 'Engine concurrency limit reached' }, { 'retry-after': '2' });
+          }
+          const t0 = Date.now();
+          let ok = false;
+          let result;
+          try {
+            result = await executeEngineJob(
+              db,
+              {
+                world,
+                engine: input.engine,
+                operation: input.operation,
+                payload: input.payload ?? {},
+                actor: { id: `world:${world}`, role: 'WORLD_SERVICE' },
+                idempotencyKey: input.idempotencyKey ?? null,
+              },
+              {
+                ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}),
+                ...(creativeStorageRoot ? { creativeStorageRoot } : {}),
+                ...(engineDailyQuotaOverride !== undefined ? { dailyQuotaOverride: engineDailyQuotaOverride } : {}),
+                fetchImpl: modelFetchImpl,
+                env: modelEnv,
+              },
+            );
+            ok = true;
+          } finally {
+            coreEngineTelemetry.release(Date.now() - t0, ok, false);
+          }
           if (admitted) worldGateway.assertActive(admitted);
           return send(res, result.replayed ? 200 : 201, result);
         }
         const worldArtifactMatch = effectivePath.match(/^\/api\/bridge\/engines\/artifacts\/([^/]+)\/([^/]+)$/);
         if (req.method === 'GET' && worldArtifactMatch) {
+          const consume = url.searchParams.get('consume') === '1';
+          const storageOpts = engineStorageRoot ? { storageRoot: engineStorageRoot } : {};
           const fileObj = readEngineArtifact(
             db,
             { world, artifactId: worldArtifactMatch[1], fileName: worldArtifactMatch[2] },
-            { ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}) },
+            storageOpts,
           );
           if (admitted) worldGateway.assertActive(admitted);
+          if (consume) {
+            try {
+              deleteEngineArtifact(db, { world, artifactId: worldArtifactMatch[1] }, storageOpts);
+            } catch { /* best-effort atomic consume */ }
+          }
           res.writeHead(200, {
             'content-type': fileObj.mimeType,
             'content-length': fileObj.buffer.length,
@@ -2194,6 +2369,7 @@ export function createServer(options = {}) {
             'x-content-type-options': 'nosniff',
             'referrer-policy': 'no-referrer',
             'x-jenan-sha256': fileObj.sha256,
+            ...(consume ? { 'x-jenan-consumed': 'true' } : {}),
             'content-disposition': `inline; filename="${fileObj.fileName}"`,
           });
           res.end(fileObj.buffer);
@@ -2595,7 +2771,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (!allowedHosts.includes(host)) throw Error('This prototype only permits loopback binding');
   const port = Number(process.env.PORT ?? process.env.JENAN_PORT ?? 4317);
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('Invalid local port');
-  const { server, db, securityDb } = createServer();
+  const { server, db, securityDb, sentinel24x7 } = createServer();
   if (autoProvisionEnabled(process.env)) {
     try {
       const boot = bootstrapIntelligenceCenter(db, { env: process.env });
@@ -2624,5 +2800,20 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       });
     }
   }
-  server.listen(port, host, () => console.log(`JENAN INTELLIGENCE WORLD — listening at http://${host}:${port}`));
+  server.listen(port, host, () => {
+    console.log(`JENAN INTELLIGENCE WORLD — listening at http://${host}:${port}`);
+    if (autoProvisionEnabled(process.env) && process.env.JENAN_SENTINEL_24X7_ENABLED === '1') {
+      setTimeout(() => {
+        try {
+          if (sentinel24x7.overview(1).recentPatrols.length === 0) {
+            const patrolActor = {
+              id: (process.env.JENAN_INTELLIGENCE_OWNER_USER_ID || 'owner-sovereign').trim(),
+              role: 'SUPER_ADMIN',
+            };
+            void sentinel24x7.runNow(patrolActor).then(() => durable?.flush()).catch(() => {});
+          }
+        } catch { /* non-fatal */ }
+      }, 1500).unref();
+    }
+  });
 }

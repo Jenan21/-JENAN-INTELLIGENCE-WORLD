@@ -95,9 +95,13 @@ for (const dbFile of [env.JENAN_DB_PATH, env.JENAN_IMMUNITY_DB_PATH]) {
   }
 }
 
+let shuttingDown = false;
 const child = spawn(process.execPath, ['src/server.mjs'], { stdio: 'inherit', env });
 for (const signal of ['SIGTERM', 'SIGINT']) {
-  // Forward so the server can flush its final snapshot before the container stops.
-  process.on(signal, () => child.kill(signal));
+  // Forward so the server can flush its final snapshot before the container stops cleanly.
+  process.on(signal, () => {
+    shuttingDown = true;
+    child.kill(signal);
+  });
 }
-child.on('exit', (code) => process.exit(code ?? 1));
+child.on('exit', (code) => process.exit(shuttingDown ? 0 : (code ?? 1)));

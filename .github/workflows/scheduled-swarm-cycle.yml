@@ -59,20 +59,22 @@ jobs:
 
           # 1) Wake Render Intelligence World cleanly via scoped portal relay (retries cold-start 502/504)
           AWAKE=0
+          WAKE_FILE=$(mktemp)
           for ATTEMPT in 1 2 3 4; do
-            HTTP_CODE=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 65 \
+            HTTP_CODE=$(curl -sS -o "${WAKE_FILE}" -w "%{http_code}" --max-time 65 \
               -X POST \
               -H "Authorization: Bearer ${SWARM_CRON_SECRET}" \
               -H "Content-Type: application/json" \
               -d '{"mode":"wake"}' \
               "${CRON_ENDPOINT}" || echo "000")
-            echo "Wake attempt ${ATTEMPT}: HTTP ${HTTP_CODE}"
+            echo "Wake attempt ${ATTEMPT}: HTTP ${HTTP_CODE} $(head -c 200 "${WAKE_FILE}" || true)"
             if [ "${HTTP_CODE}" = "200" ]; then
               AWAKE=1
               break
             fi
             sleep 10
           done
+          rm -f "${WAKE_FILE}"
 
           if [ "${AWAKE}" -ne 1 ]; then
             echo "::error::Intelligence World did not wake cleanly after 4 attempts."

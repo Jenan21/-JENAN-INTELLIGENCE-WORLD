@@ -17,9 +17,9 @@ on:
         default: true
         type: boolean
       max_pages_per_host:
-        description: "Max pages per Jenan PRO host for Growth SEO Spider (1..20)"
+        description: "Max pages per Jenan PRO host for Growth SEO Spider (1..15)"
         required: false
-        default: "10"
+        default: "8"
         type: string
 
 permissions:
@@ -35,20 +35,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Wake Render Intelligence World & Execute Scheduled Swarm Cycle
+      - name: Wake Intelligence World & Execute Scheduled External+Internal Swarm Cycle
         shell: bash
         env:
-          BRIDGE_SECRET: ${{ secrets.JENAN_PORTAL_BRIDGE_SECRET }}
-          BASE_URL: ${{ secrets.JENAN_INTELLIGENCE_WORLD_URL || 'https://jenan-intelligence-world.onrender.com' }}
+          SWARM_CRON_SECRET: ${{ secrets.JENAN_SWARM_CRON_SECRET }}
+          CRON_ENDPOINT: "https://jenanpro.sa/api/cron/scheduled-swarms"
           INCLUDE_EXTERNAL: ${{ inputs.include_external != false && 'true' || 'false' }}
           INCLUDE_INTERNAL: ${{ inputs.include_internal != false && 'true' || 'false' }}
-          MAX_PAGES: ${{ inputs.max_pages_per_host || '10' }}
+          MAX_PAGES: ${{ inputs.max_pages_per_host || '8' }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
 
-          if [ -z "${BRIDGE_SECRET}" ]; then
-            echo "::error::Missing JENAN_PORTAL_BRIDGE_SECRET repository secret."
+          if [ -z "${SWARM_CRON_SECRET}" ]; then
+            echo "::error::Missing JENAN_SWARM_CRON_SECRET repository secret."
             exit 1
           fi
 
@@ -57,13 +57,15 @@ jobs:
             TRIGGER_SOURCE="OWNER_MANUAL"
           fi
 
-          # 1) Wake Render Free Tier cleanly (retries cold-start 502/503/504)
+          # 1) Wake Render Intelligence World cleanly via scoped portal relay (retries cold-start 502/504)
           AWAKE=0
           for ATTEMPT in 1 2 3 4; do
-            HTTP_CODE=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 45 \
-              -H "Authorization: Bearer ${BRIDGE_SECRET}" \
-              -H "Accept: application/json" \
-              "${BASE_URL}/api/bridge/owner/overview" || echo "000")
+            HTTP_CODE=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 65 \
+              -X POST \
+              -H "Authorization: Bearer ${SWARM_CRON_SECRET}" \
+              -H "Content-Type: application/json" \
+              -d '{"mode":"wake"}' \
+              "${CRON_ENDPOINT}" || echo "000")
             echo "Wake attempt ${ATTEMPT}: HTTP ${HTTP_CODE}"
             if [ "${HTTP_CODE}" = "200" ]; then
               AWAKE=1
@@ -84,7 +86,7 @@ jobs:
             --argjson int "${INCLUDE_INTERNAL}" \
             --argjson maxPages "${MAX_PAGES}" \
             '{
-              actorId: "owner-sovereign",
+              mode: "run",
               triggerSource: $trigger,
               includeExternal: $ext,
               includeInternal: $int,
@@ -93,13 +95,13 @@ jobs:
             }')
 
           RESPONSE_FILE=$(mktemp)
-          HTTP_STATUS=$(curl -sS -o "${RESPONSE_FILE}" -w "%{http_code}" --max-time 120 \
+          HTTP_STATUS=$(curl -sS -o "${RESPONSE_FILE}" -w "%{http_code}" --max-time 75 \
             -X POST \
-            -H "Authorization: Bearer ${BRIDGE_SECRET}" \
+            -H "Authorization: Bearer ${SWARM_CRON_SECRET}" \
             -H "Content-Type: application/json" \
             -H "Accept: application/json" \
             -d "${PAYLOAD}" \
-            "${BASE_URL}/api/bridge/owner/swarms/scheduled-cycle")
+            "${CRON_ENDPOINT}")
 
           echo "Scheduled cycle HTTP status: ${HTTP_STATUS}"
 

@@ -321,6 +321,7 @@ import {bootstrapIntelligenceCenter, autoProvisionEnabled} from './bootstrap/aut
 import {feedMissionIntoKnowledgeCenter, getKnowledgeCenterFeedSummary} from './knowledge/mission-knowledge-feed.mjs';
 import {manufactureRobotBatch} from './factory/batch-manufacturing.mjs';
 import {createMapProposalFromMission, listMapProposals, reviewMapProposal} from './spatial/map-data-proposals.mjs';
+import {getScheduledSwarmCycleHistory, runScheduledSwarmCycle} from './swarms/scheduled-swarm-cycle.mjs';
 import {attachDurableState} from './persistence/durable-state.mjs';
 
 const MAX_BODY = 120_000;
@@ -2200,6 +2201,20 @@ export function createServer(options = {}) {
             ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}),
           });
           return send(res, 201, missionRes);
+        }
+        if (req.method === 'GET' && sub === '/api/v1/swarms/scheduled-cycle/history') {
+          const limit = Number(url.searchParams.get('limit') || 15);
+          return send(res, 200, getScheduledSwarmCycleHistory(db, { limit }));
+        }
+        if (req.method === 'POST' && sub === '/api/v1/swarms/scheduled-cycle') {
+          const b = await requestBody(req);
+          const actor = resolvePortalActor(b);
+          const cycleRes = await runScheduledSwarmCycle(db, b, actor, {
+            env: ownerPasswordEnv,
+            outboundFetchImpl,
+            ...(engineStorageRoot ? { storageRoot: engineStorageRoot } : {}),
+          });
+          return send(res, 201, cycleRes);
         }
 
         // 4-Tier Robot Administration & Chain-of-Command (Robots -> Supervisors -> 8 Chief Directors -> Admin Inbox)
